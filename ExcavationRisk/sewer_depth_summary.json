@@ -1,0 +1,66 @@
+{
+  "segments": 134517,
+  "method_share_pct": {
+    "interpolated_2_manholes": 81.0,
+    "one_manhole": 10.1,
+    "no_manhole": 9.0
+  },
+  "invert_depth_m_quantiles": {
+    "0.05": 0.98,
+    "0.25": 1.2,
+    "0.5": 1.35,
+    "0.75": 1.65,
+    "0.95": 2.68
+  },
+  "cover_min_m_quantiles": {
+    "0.05": 0.64,
+    "0.25": 0.82,
+    "0.5": 0.99,
+    "0.75": 1.22,
+    "0.95": 2.04
+  },
+  "cover_negative_share_pct": 0.0416435313714603,
+  "cover_negative_share_by_source_pct": {
+    "sewer_150_300": 0.0,
+    "sewer_le150": 0.0,
+    "sewer_trunk": 0.4
+  },
+  "cover_negative_by_diameter_pct": {
+    "(0, 150]": 0.0,
+    "(150, 225]": 0.0,
+    "(225, 300]": 0.0,
+    "(300, 600]": 0.0,
+    "(600, 3000]": 2.8
+  },
+  "risk_v2": {
+    "rows": 223109,
+    "by_utility": {
+      "sewer": 107914,
+      "water": 100692,
+      "sewer_trunk": 14503
+    },
+    "class_share_pct": {
+      "0": 12.0,
+      "1": 39.0,
+      "2": 29.0,
+      "3": 19.9
+    },
+    "segments_without_depth_excluded": 12049,
+    "segments_with_negative_cover_excluded": 51
+  },
+  "assumptions": {
+    "MATCH_TOL_M": 3.0,
+    "SIGMA_MANHOLE_M": 0.15,
+    "SIGMA_ONE_END_M": 0.3,
+    "WALL_M": 0.03,
+    "WATER_COVER_MU": 1.2,
+    "WATER_COVER_SD": 0.3,
+    "H_SIGMA": {
+      "0": 1.0,
+      "1": 0.5
+    },
+    "STD_TRENCH_DEPTH": 0.8,
+    "CLEARANCE": 0.3,
+    "HALF_W": 0.6
+  }
+}

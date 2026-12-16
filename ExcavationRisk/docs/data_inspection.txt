@@ -1,0 +1,95 @@
+DATA INSPECTION REPORT FOR risk_assets_v3.csv
+============================================================
+Row count: 251932
+Expected row count: 251932
+Match expected: True
+
+Counts per utility:
+  - sewer: 107914
+  - water: 100692
+  - electric: 19458
+  - sewer_trunk: 14503
+  - gas: 9365
+
+Counts per data_origin:
+  - derived_from_BWSSB_records: 223109
+  - synthetic_demo: 28823
+
+Consequence values per utility:
+  - electric: [4]
+  - gas: [5]
+  - sewer: [2, 3]
+  - sewer_trunk: [3, 4, 5]
+  - water: [3, 5]
+
+Actual columns and dtypes:
+  - id: int64
+  - utility: str
+  - lat: float64
+  - lon: float64
+  - diameter: float64
+  - depth_mu: float64
+  - depth_sigma: float64
+  - h_sigma: float64
+  - depth_method: str
+  - src: str
+  - length_m: float64
+  - cover0: float64
+  - cover1: float64
+  - lon0: float64
+  - lat0: float64
+  - lon1: float64
+  - lat1: float64
+  - consequence: int64
+  - trench_depth: float64
+  - offset: float64
+  - p_conflict: float64
+  - risk_score: float64
+  - risk_class: int64
+  - depth_basis: str
+  - data_origin: str
+
+Null counts per column:
+  - id: 0
+  - utility: 0
+  - lat: 0
+  - lon: 0
+  - diameter: 0
+  - depth_mu: 0
+  - depth_sigma: 0
+  - h_sigma: 0
+  - depth_method: 0
+  - src: 0
+  - length_m: 0
+  - cover0: 0
+  - cover1: 0
+  - lon0: 0
+  - lat0: 0
+  - lon1: 0
+  - lat1: 0
+  - consequence: 0
+  - trench_depth: 0
+  - offset: 0
+  - p_conflict: 0
+  - risk_score: 0
+  - risk_class: 0
+  - depth_basis: 0
+  - data_origin: 0
+
+Missing required columns: None (all required columns exist)
+
+Min/Max and summary of key columns:
+  depth_mu: min=0.04, max=10.82, mean=1.1183, median=1.2000
+  depth_sigma: min=0.10654, max=2.75206, mean=0.2333, median=0.2500
+  h_sigma: min=0.5, max=1.0, mean=0.9673, median=1.0000
+  length_m: min=0.0, max=18351.24851, mean=116.6056, median=51.3236
+
+Rejection Criteria Analysis:
+  Null geometry rows: 0
+  Coords outside 77.3-77.9 / 12.7-13.3: 0
+  depth_mu < 0: 0
+  depth_sigma <= 0: 0
+  h_sigma <= 0: 0
+  Total rows rejected at load time: 0
+  Total valid rows retained: 251932
+  Zero-length segments (treated as points): 12924

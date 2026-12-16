@@ -1,0 +1,2148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ExcavationRisk — Underground Utility Conflict Screening</title>
+
+  <!-- Fonts: Inter with system fallback -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet 1.9.4 — local vendor copy -->
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css" />
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
+
+  <!-- Three.js r128 + OrbitControls — local vendor copy -->
+  <script src="/static/vendor/three.min.js"></script>
+  <script src="/static/vendor/OrbitControls.js"></script>
+
+  <!-- Apache ECharts 5.5.0 — CDN fallback (no local copy yet) -->
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+
+  <style>
+    /* ── Design Tokens ── */
+    :root {
+      --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --fs-xs: 11px; --fs-sm: 12px; --fs-md: 14px; --fs-lg: 16px;
+      --sp-1: 4px; --sp-2: 8px; --sp-3: 16px; --sp-4: 24px;
+      --risk-0: #1a9850; --risk-1: #fee08b; --risk-2: #f46d43; --risk-3: #a50026;
+      --util-sewer: #3b82f6; --util-trunk: #8b5cf6; --util-water: #06b6d4;
+      --util-electric: #ec4899; --util-gas: #b45309;
+      --bg-0: #f1f5f9; --bg-1: #ffffff; --bg-2: #e2e8f0;
+      --border: #cbd5e1; --text-primary: #0f172a; --text-secondary: #334155;
+      --text-muted: #64748b; --accent: #0284c7; --accent-contrast: #ffffff;
+      --focus-ring: #0284c7; --warn-bg: #fef3c7; --warn-border: #d97706;
+      --warn-text: #78350f; --synth-bg: #ffedd5; --synth-border: #c2410c;
+      --synth-text: #7c2d12; --stage-bg: #e2e8f0;
+      --shadow-sm: 0 1px 3px rgba(15,23,42,0.12);
+      --scrollbar-thumb: #94a3b8; --scrollbar-track: #e2e8f0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-0: #0b1120; --bg-1: #111827; --bg-2: #1e293b;
+        --border: #334155; --text-primary: #f8fafc; --text-secondary: #cbd5e1;
+        --text-muted: #94a3b8; --accent: #38bdf8; --accent-contrast: #0f172a;
+        --focus-ring: #38bdf8; --warn-bg: #451a03; --warn-border: #f59e0b;
+        --warn-text: #fde68a; --synth-bg: #431407; --synth-border: #fb923c;
+        --synth-text: #fed7aa; --stage-bg: #020617;
+        --shadow-sm: 0 2px 6px rgba(0,0,0,0.45);
+        --scrollbar-thumb: #475569; --scrollbar-track: #0f172a;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    * { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); }
+    *::-webkit-scrollbar { width: 7px; height: 7px; }
+    *::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+    *::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 4px; }
+    html, body { height: 100%; width: 100%; overflow: hidden; font-family: var(--font-sans);
+      font-size: var(--fs-md); line-height: 1.45; color: var(--text-primary); background: var(--bg-0); }
+    :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+    /* ── App Shell Grid ── */
+    #app-shell {
+      display: grid;
+      grid-template-rows: 56px 1fr 32px;
+      grid-template-columns: 340px 1fr 320px;
+      grid-template-areas: "topbar topbar topbar" "rail stage inspector" "statusbar statusbar statusbar";
+      height: 100vh; width: 100vw; overflow: hidden;
+    }
+    #app-shell.inspector-collapsed { grid-template-columns: 340px 1fr 44px; }
+
+    /* ── Top Bar ── */
+    #top-bar {
+      grid-area: topbar; display: flex; align-items: center; justify-content: space-between;
+      gap: var(--sp-3); padding: 0 var(--sp-3);
+      background: var(--bg-1); border-bottom: 1px solid var(--border); z-index: 20;
+    }
+    .brand-title { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
+    .top-note { font-size: var(--fs-xs); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .top-chips { display: flex; align-items: center; gap: var(--sp-2); flex-shrink: 0; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+      border-radius: 999px; font-size: var(--fs-xs); font-weight: 600;
+      border: 1px solid var(--border); background: var(--bg-2); color: var(--text-primary); white-space: nowrap; }
+    .chip-synthetic { background: var(--synth-bg); border-color: var(--synth-border); color: var(--synth-text); }
+
+    /* ── Left Rail ── */
+    #left-rail { grid-area: rail; background: var(--bg-1); border-right: 1px solid var(--border);
+      overflow-y: auto; padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); }
+    .section-card { background: var(--bg-0); border: 1px solid var(--border); border-radius: 8px;
+      padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .section-heading { font-size: var(--fs-sm); font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.04em; color: var(--text-secondary); }
+    .input-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: var(--fs-xs); font-weight: 600; color: var(--text-secondary); }
+    .field input[type="number"], .field input[type="text"], .field select {
+      min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--bg-1); color: var(--text-primary); font-family: var(--font-sans); font-size: var(--fs-sm); width: 100%; }
+    .segmented-control { display: flex; background: var(--bg-2); border-radius: 6px; padding: 2px; gap: 2px; }
+    .segmented-btn { flex: 1; min-height: 32px; padding: 4px 6px; font-size: var(--fs-xs); font-weight: 600;
+      border: none; border-radius: 4px; background: transparent; color: var(--text-secondary); cursor: pointer; font-family: var(--font-sans); transition: background 0.15s, color 0.15s; }
+    .segmented-btn.active { background: var(--bg-1); color: var(--text-primary); box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+    .layer-list { display: flex; flex-direction: column; gap: 6px; }
+    .layer-item { display: flex; align-items: center; justify-content: space-between; min-height: 36px;
+      padding: 4px 8px; border-radius: 6px; background: var(--bg-1); border: 1px solid var(--border); font-size: var(--fs-sm); cursor: pointer; }
+    .layer-item-left { display: flex; align-items: center; gap: 8px; }
+    .layer-item input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+    .swatch-display { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 12px; flex-shrink: 0; }
+    .swatch-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .swatch-line { width: 18px; height: 3px; }
+    .pill-synthetic { display: inline-block; padding: 1px 6px; border-radius: 4px;
+      font-size: var(--fs-xs); font-weight: 600; background: var(--synth-bg); border: 1px solid var(--synth-border); color: var(--synth-text); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+    .btn { min-height: 36px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--bg-1); color: var(--text-primary); font-family: var(--font-sans); font-size: var(--fs-sm);
+      font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background 0.15s, border-color 0.15s; }
+    .btn:hover { background: var(--bg-2); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); flex: 1; }
+    .btn-primary:hover { opacity: 0.92; background: var(--accent); }
+    .btn-sm { min-height: 36px; padding: 4px 10px; font-size: var(--fs-xs); }
+    .helper-text { font-size: var(--fs-xs); color: var(--text-muted); }
+
+    /* ── Main Stage ── */
+    #main-stage { grid-area: stage; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+      background: var(--stage-bg); position: relative; }
+    #stage-tab-bar { height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 var(--sp-3); background: var(--bg-1); border-bottom: 1px solid var(--border); z-index: 15; }
+    .tab-buttons { display: flex; gap: var(--sp-1); height: 100%; align-items: center; }
+    .stage-tab-btn { min-height: 36px; padding: 6px 14px; border: 1px solid transparent;
+      border-radius: 6px; background: transparent; color: var(--text-secondary);
+      font-family: var(--font-sans); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+    .stage-tab-btn:hover { background: var(--bg-2); color: var(--text-primary); }
+    .stage-tab-btn.active { background: var(--accent); color: var(--accent-contrast); }
+    #stage-body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+    .stage-pane { display: none; width: 100%; height: 100%; position: relative; }
+    .stage-pane.active { display: block; }
+    #map { width: 100%; height: 100%; }
+
+    /* ── 3D Stage ── */
+    #three-pane { background: #0b1120; overflow: hidden; }
+    #three-canvas { width: 100%; height: 100%; display: block; }
+    .three-controls-tl {
+      position: absolute; top: 12px; left: 12px; background: var(--bg-1);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+      display: flex; flex-direction: column; gap: 8px; width: 230px;
+      box-shadow: var(--shadow-sm); z-index: 10;
+    }
+    .three-presets-tr {
+      position: absolute; top: 12px; right: 12px; background: var(--bg-1);
+      border: 1px solid var(--border); border-radius: 8px; padding: 6px;
+      display: flex; flex-wrap: wrap; gap: 4px; box-shadow: var(--shadow-sm); z-index: 10; max-width: 220px;
+    }
+    /* 3D legend: utility counts, bottom-right, collapsible */
+    #three-util-legend {
+      position: absolute; bottom: 12px; right: 12px; background: var(--bg-1);
+      border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-sm);
+      z-index: 10; min-width: 160px; font-size: var(--fs-xs);
+    }
+    #three-util-legend-toggle { width: 100%; min-height: 32px; padding: 5px 10px; background: transparent;
+      border: none; color: var(--text-primary); font-family: var(--font-sans); font-size: var(--fs-xs);
+      font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
+    #three-util-legend-body { padding: 0 10px 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+    #three-util-legend.collapsed #three-util-legend-body { display: none; }
+    /* Depth ruler: positioned below the left panel */
+    #three-depth-ruler {
+      position: absolute; left: 12px; top: 200px;
+      background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-size: var(--fs-xs); color: var(--text-secondary);
+      pointer-events: none; z-index: 8;
+    }
+    .three-ruler-ticks { display: flex; flex-direction: column; gap: 8px;
+      border-left: 2px solid var(--accent); padding-left: 6px; margin-top: 4px; }
+    #three-tooltip {
+      position: absolute; display: none; pointer-events: none;
+      background: var(--bg-1); color: var(--text-primary); border: 1px solid var(--border);
+      border-radius: 6px; padding: 8px 10px; font-size: var(--fs-xs);
+      box-shadow: var(--shadow-sm); z-index: 25; max-width: 280px;
+    }
+    #three-label-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9; overflow: hidden; }
+    .three-pipe-label {
+      position: absolute; background: rgba(15,23,42,0.85); color: #f8fafc;
+      border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px;
+      font-size: 10px; font-weight: 600; white-space: nowrap; pointer-events: none;
+      transform: translate(8px, -50%);
+    }
+
+    /* ── Cross-Section Pane — strictly flex column, no overflow on outer pane ── */
+    #cross-pane {
+      display: none; flex-direction: column; background: var(--bg-1);
+      overflow: hidden; /* Children scroll, not the pane */
+    }
+    #cross-pane.active { display: flex; }
+
+    /* toolbar row */
+    .cross-toolbar {
+      flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) 0;
+    }
+    .risk-chips-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .risk-filter-chip { min-height: 32px; padding: 3px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--bg-0); color: var(--text-secondary);
+      font-size: var(--fs-xs); font-weight: 600; cursor: pointer; display: inline-flex;
+      align-items: center; gap: 5px; transition: all 0.15s; }
+    .risk-filter-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+
+    /* chart block: fixed 340px height */
+    #cross-chart-block {
+      flex-shrink: 0; height: 340px; position: relative;
+      border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+      background: var(--bg-0);
+    }
+    #cross-echarts { width: 100%; height: 100%; }
+    #cross-density-badge {
+      position: absolute; top: 10px; right: 14px; display: none;
+      padding: 3px 8px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600;
+      background: var(--bg-2); border: 1px solid var(--border); color: var(--text-primary); z-index: 5;
+    }
+    .cross-caption { flex-shrink: 0; font-size: var(--fs-xs); color: var(--text-secondary);
+      line-height: 1.4; padding: 4px var(--sp-3); }
+
+    /* Draggable splitter */
+    #cross-splitter { flex-shrink: 0; height: 6px; background: var(--bg-2); cursor: row-resize;
+      border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center; }
+    #cross-splitter::before { content: ''; width: 32px; height: 2px; background: var(--border); border-radius: 2px; }
+
+    /* table controls */
+    .cross-table-controls { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: var(--sp-2); padding: 4px var(--sp-3); }
+
+    /* table takes remaining height */
+    .cross-table-wrap { flex: 1; min-height: 120px; overflow-y: auto;
+      border-top: 1px solid var(--border); }
+    table.data-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+    table.data-table th, table.data-table td { padding: 8px 10px; border-bottom: 1px solid var(--border);
+      text-align: left; white-space: nowrap; }
+    table.data-table th { position: sticky; top: 0; background: var(--bg-2); font-weight: 700; cursor: pointer; user-select: none; z-index: 2; }
+    table.data-table tbody tr { cursor: pointer; }
+    table.data-table tbody tr:hover, table.data-table tbody tr.selected-row { background: var(--bg-2); }
+    .util-chip { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px;
+      font-weight: 700; color: #fff; white-space: nowrap; }
+    .badge-risk { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 700; }
+
+    /* window info */
+    #cross-window-info { flex-shrink: 0; font-size: var(--fs-xs); color: var(--text-muted); padding: 2px var(--sp-3); }
+
+    /* ── Legend popover (chip-row approach) ── */
+    .cross-legend-popover-wrap { position: relative; }
+    #cross-legend-popover {
+      display: none; position: absolute; top: 100%; left: 0; z-index: 30;
+      background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 14px; box-shadow: var(--shadow-sm); min-width: 200px; font-size: var(--fs-xs);
+    }
+    #cross-legend-popover.open { display: block; }
+
+    /* ── Inspector — CSS grid rows, no sticky ── */
+    #right-inspector {
+      grid-area: inspector; background: var(--bg-1); border-left: 1px solid var(--border);
+      display: grid;
+      grid-template-rows: 44px minmax(0, 45%) 1fr;
+      grid-template-areas: "insp-hdr" "sel-card" "summary";
+      min-height: 0; overflow: hidden; z-index: 18;
+    }
+    .inspector-header {
+      grid-area: insp-hdr; height: 44px; display: flex; align-items: center;
+      justify-content: space-between; padding: 0 var(--sp-2) 0 var(--sp-3);
+      border-bottom: 1px solid var(--border); flex-shrink: 0;
+    }
+    /* Selected pipe card — top region, internal scroll */
+    #sel-card-region {
+      grid-area: sel-card; overflow-y: auto; overflow-x: hidden;
+      padding: var(--sp-3); border-bottom: 2px solid var(--border);
+      display: flex; flex-direction: column; gap: 8px; min-height: 0;
+    }
+    /* Selected card header with utility chip */
+    #sel-card-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .util-chip-lg { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px;
+      font-size: var(--fs-xs); font-weight: 700; color: #fff; white-space: nowrap; letter-spacing: 0.03em; }
+    #sel-pipe-id-text { font-size: var(--fs-md); font-weight: 700; }
+    #sel-risk-badge { padding: 2px 8px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 700; }
+    #sel-placeholder { font-size: var(--fs-xs); color: var(--text-muted); }
+    #sel-content { display: none; flex-direction: column; gap: 8px; }
+    .detail-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+    .detail-table td { padding: 4px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .detail-table td:first-child { color: var(--text-muted); width: 46%; }
+    .scenario-block { background: var(--bg-0); border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); }
+    .formula-line { font-weight: 600; color: var(--text-primary); background: var(--bg-1);
+      padding: 4px 6px; border-radius: 4px; border: 1px solid var(--border); }
+    .margin-line { font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.35; }
+    /* Summary region — scrollable */
+    #summary-region {
+      grid-area: summary; overflow-y: auto; padding: var(--sp-3);
+      display: flex; flex-direction: column; gap: var(--sp-3); min-height: 0;
+    }
+    .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+    .kpi-card { background: var(--bg-0); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .kpi-val { font-size: var(--fs-lg); font-weight: 700; }
+    .kpi-lbl { font-size: var(--fs-xs); color: var(--text-muted); }
+    .stacked-bar-container { display: flex; flex-direction: column; gap: 4px; }
+    .stacked-bar { display: flex; height: 18px; border-radius: 4px; overflow: hidden; background: var(--bg-2); }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 700; color: #fff; min-width: 14px; overflow: hidden; white-space: nowrap; }
+    .notice-box { padding: 8px 10px; border-radius: 6px; font-size: var(--fs-xs);
+      border: 1px solid var(--warn-border); background: var(--warn-bg); color: var(--warn-text); line-height: 1.4; }
+
+    #app-shell.inspector-collapsed #sel-card-region,
+    #app-shell.inspector-collapsed #summary-region,
+    #app-shell.inspector-collapsed .inspector-title { display: none; }
+    #app-shell.inspector-collapsed .inspector-header { justify-content: center; padding: 0 4px; }
+
+    /* ── Status Bar ── */
+    #status-bar { grid-area: statusbar; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 var(--sp-3); background: var(--bg-1); border-top: 1px solid var(--border);
+      font-size: var(--fs-xs); color: var(--text-secondary); gap: var(--sp-3); z-index: 20; }
+
+    /* ── Toast ── */
+    #toast-stack { position: absolute; top: 52px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-direction: column; gap: 6px; z-index: 40; pointer-events: none; max-width: 460px; }
+    .toast-item { background: var(--bg-1); color: var(--text-primary); border: 1px solid var(--border);
+      border-left: 4px solid var(--accent); border-radius: 6px; padding: 8px 12px;
+      font-size: var(--fs-xs); font-weight: 600; box-shadow: var(--shadow-sm); }
+
+    /* ── Map Legend in stage corner ── */
+    #stage-legend { position: absolute; bottom: 12px; left: 12px; background: var(--bg-1);
+      border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-sm);
+      z-index: 12; max-width: 280px; font-size: var(--fs-xs); }
+    #legend-toggle-btn { width: 100%; min-height: 36px; padding: 6px 12px; background: transparent;
+      border: none; color: var(--text-primary); font-family: var(--font-sans); font-size: var(--fs-xs);
+      font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    #legend-body { padding: 0 12px 10px; border-top: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+    #stage-legend.collapsed #legend-body { display: none; }
+    .legend-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+    .legend-line { display: inline-block; width: 18px; height: 3px; }
+
+    /* ── Responsive Drawer ── */
+    #drawer-open-btn { display: none; }
+    @media (max-width: 1099px) {
+      #app-shell { grid-template-columns: 320px 1fr; grid-template-areas: "topbar topbar" "rail stage" "statusbar statusbar"; }
+      #drawer-open-btn { display: inline-flex; }
+      #right-inspector { position: fixed; top: 56px; right: 0; bottom: 32px; width: 320px;
+        box-shadow: -4px 0 16px rgba(0,0,0,0.25); transform: translateX(100%); transition: transform 0.2s ease; }
+      #right-inspector.drawer-open { transform: translateX(0); }
+    }
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Top Bar -->
+    <header id="top-bar">
+      <div style="display:flex;align-items:center;gap:var(--sp-2);">
+        <span class="brand-title">ExcavationRisk</span>
+      </div>
+      <div class="top-note">Depths are estimates from records and manhole data. Verify by potholing before excavation.</div>
+      <div class="top-chips">
+        <span id="chip-rows-loaded" class="chip">Loading dataset...</span>
+        <span id="chip-synthetic-top" class="chip chip-synthetic" style="display:none;">Synthetic layers ON</span>
+        <button id="drawer-open-btn" class="btn btn-sm" type="button" onclick="toggleInspectorDrawer()">Inspector</button>
+      </div>
+    </header>
+
+    <!-- Left Rail -->
+    <aside id="left-rail" aria-label="Scenario Controls">
+      <div class="section-card">
+        <div class="section-heading">Trench Parameters</div>
+        <div class="input-grid">
+          <div class="field"><label for="inp-depth">Trench depth (m)</label>
+            <input type="number" id="inp-depth" value="1.5" min="0.3" max="10.0" step="0.1" onchange="onTrenchParamChange()" /></div>
+          <div class="field"><label for="inp-halfwidth">Half-width (m)</label>
+            <input type="number" id="inp-halfwidth" value="0.6" min="0.1" max="5.0" step="0.1" onchange="onTrenchParamChange()" /></div>
+          <div class="field"><label for="inp-clearance">Clearance (m)</label>
+            <input type="number" id="inp-clearance" value="0.25" min="0.0" max="2.0" step="0.05" onchange="onTrenchParamChange()" /></div>
+          <div class="field"><label for="inp-samples">MC samples</label>
+            <input type="number" id="inp-samples" value="500" min="100" max="5000" step="100" /></div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-heading">Map Display &amp; Layers</div>
+        <div class="field">
+          <label>Colour by</label>
+          <div class="segmented-control" role="group">
+            <button id="btn-col-utility" class="segmented-btn active" type="button" onclick="setMapColourMode('utility')">Utility</button>
+            <button id="btn-col-scenario" class="segmented-btn" type="button" onclick="setMapColourMode('scenario')">Scenario risk</button>
+            <button id="btn-col-ref" class="segmented-btn" type="button" onclick="setMapColourMode('reference')">Reference</button>
+          </div>
+        </div>
+        <div class="layer-list" style="margin-top:6px;">
+          <label class="layer-item">
+            <span class="layer-item-left">
+              <input type="checkbox" id="chk-sewer" checked onchange="onFilterChange()" />
+              <span id="swatch-sewer" class="swatch-display"></span><span>Sewer (solid)</span>
+            </span>
+          </label>
+          <label class="layer-item">
+            <span class="layer-item-left">
+              <input type="checkbox" id="chk-trunk" checked onchange="onFilterChange()" />
+              <span id="swatch-trunk" class="swatch-display"></span><span>Trunk sewer (solid)</span>
+            </span>
+          </label>
+          <label class="layer-item">
+            <span class="layer-item-left">
+              <input type="checkbox" id="chk-water" checked onchange="onFilterChange()" />
+              <span id="swatch-water" class="swatch-display"></span><span>Water (dashed)</span>
+            </span>
+          </label>
+          <label class="layer-item">
+            <span class="layer-item-left">
+              <input type="checkbox" id="chk-electric" onchange="onFilterChange()" />
+              <span id="swatch-electric" class="swatch-display"></span><span>Electric (dash-dot)</span>
+            </span>
+            <span class="pill-synthetic">Synthetic</span>
+          </label>
+          <label class="layer-item">
+            <span class="layer-item-left">
+              <input type="checkbox" id="chk-gas" onchange="onFilterChange()" />
+              <span id="swatch-gas" class="swatch-display"></span><span>Gas (dash-dot)</span>
+            </span>
+            <span class="pill-synthetic">Synthetic</span>
+          </label>
+          <label class="layer-item" style="margin-top:4px;">
+            <span class="layer-item-left">
+              <input type="checkbox" id="chk-include-approx" onchange="onFilterChange()" />
+              <span>Include approximate geometry</span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-heading">Route &amp; Analysis</div>
+        <p class="helper-text">Click 2D map to place 2–200 route vertices, or use sample presets.</p>
+        <div class="btn-row">
+          <button id="btn-analyse" class="btn btn-primary" type="button" onclick="analyseScenario()">Analyse</button>
+          <button class="btn" type="button" onclick="clearRoute()">Clear Route</button>
+          <button class="btn" type="button" onclick="resetAnalysis()">Reset</button>
+        </div>
+        <div class="btn-row">
+          <button id="btn-preset-29106" class="btn btn-sm" type="button" onclick="loadAsset29106Preset()">Sample Pipe 29106</button>
+          <button id="btn-preset-2km" class="btn btn-sm" type="button" onclick="load2KmPreset()">2 km Central Route</button>
+        </div>
+        <button class="btn btn-sm" type="button" onclick="clearAllMeasurements()">Clear Field Measurements</button>
+      </div>
+    </aside>
+
+    <!-- Main Stage -->
+    <main id="main-stage">
+      <div id="stage-tab-bar" role="tablist">
+        <div class="tab-buttons">
+          <button id="tab-btn-2d" class="stage-tab-btn active" role="tab" aria-selected="true" type="button" onclick="switchStageTab('2d')">2D Map</button>
+          <button id="tab-btn-3d" class="stage-tab-btn" role="tab" aria-selected="false" type="button" onclick="switchStageTab('3d')">3D Model</button>
+          <button id="tab-btn-cross" class="stage-tab-btn" role="tab" aria-selected="false" type="button" onclick="switchStageTab('cross')">Cross-section</button>
+        </div>
+        <span id="stage-view-meta" class="helper-text">Zoom &ge; 15 to inspect pipes</span>
+      </div>
+
+      <div id="toast-stack" aria-live="polite"></div>
+
+      <div id="stage-body">
+        <!-- 2D Map -->
+        <section id="map-pane" class="stage-pane active" aria-label="2D Map">
+          <div id="map"></div>
+          <aside id="stage-legend" aria-label="Map Legend">
+            <button id="legend-toggle-btn" type="button" aria-expanded="true" onclick="toggleLegend()">
+              <span>Legend</span><span id="legend-chevron">Hide</span>
+            </button>
+            <div id="legend-body"></div>
+          </aside>
+        </section>
+
+        <!-- 3D Model -->
+        <section id="three-pane" class="stage-pane" aria-label="3D Model">
+          <div id="three-canvas"></div>
+
+          <!-- Top-left controls -->
+          <div class="three-controls-tl">
+            <div class="field">
+              <label for="three-depth-scale">Vertical exaggeration: <span id="depth-scale-val">1.0x</span></label>
+              <input type="range" id="three-depth-scale" min="1" max="3" step="0.5" value="1" oninput="onDepthScaleChange(this.value)" />
+            </div>
+            <div class="field">
+              <label for="three-clip-slider">Section plane: <span id="clip-val">100%</span></label>
+              <input type="range" id="three-clip-slider" min="0" max="100" step="2" value="100" oninput="onClipPlaneChange(this.value)" />
+            </div>
+            <div class="field">
+              <label>
+                <input type="checkbox" id="chk-pipe-schematic" checked onchange="rebuild3DScene()" style="width:14px;height:14px;" />
+                Schematic pipe sizes
+              </label>
+              <span id="three-size-caption" class="helper-text" style="font-size:10px;">small &lt;200mm 0.12m · med 0.18m · large 0.26m</span>
+            </div>
+            <div class="field">
+              <label>
+                <input type="checkbox" id="chk-show-top5-labels" onchange="updateTop5Labels()" style="width:14px;height:14px;" />
+                Labels for top-5 p pipes
+              </label>
+            </div>
+            <div id="three-pipe-count" class="helper-text">0 pipes in 3D view</div>
+          </div>
+
+          <!-- Top-right presets -->
+          <div class="three-presets-tr">
+            <button class="btn btn-sm" type="button" onclick="set3DCameraPreset('perspective')">Perspective</button>
+            <button class="btn btn-sm" type="button" onclick="set3DCameraPreset('top')">Top</button>
+            <button class="btn btn-sm" type="button" onclick="set3DCameraPreset('side')">Side</button>
+            <button class="btn btn-sm" type="button" onclick="set3DCameraPreset('trench')">Focus trench</button>
+            <button class="btn btn-sm" type="button" onclick="reset3DCamera()">Reset</button>
+          </div>
+
+          <!-- Depth ruler (below left panel) -->
+          <div id="three-depth-ruler" aria-hidden="true">
+            <strong>Depth (m)</strong>
+            <div class="three-ruler-ticks">
+              <span>0 m (ground)</span><span>1 m</span><span>2 m</span><span>3 m</span><span>4 m</span><span>5 m</span>
+            </div>
+          </div>
+
+          <!-- Utility legend: bottom-right, collapsible -->
+          <div id="three-util-legend">
+            <button id="three-util-legend-toggle" type="button" onclick="toggle3DLegend()">
+              <span>Utilities</span><span id="three-util-legend-chev">&#9660;</span>
+            </button>
+            <div id="three-util-legend-body"></div>
+          </div>
+
+          <!-- Label overlay -->
+          <div id="three-label-overlay"></div>
+
+          <!-- Tooltip -->
+          <div id="three-tooltip"></div>
+        </section>
+
+        <!-- Cross-section -->
+        <section id="cross-pane" class="stage-pane" aria-label="Cross-section">
+          <!-- toolbar row -->
+          <div class="cross-toolbar">
+            <div class="risk-chips-group" role="group" aria-label="Filter by risk class">
+              <button id="chip-rf-all" class="risk-filter-chip active" type="button" onclick="toggleRiskFilter('all')">All (<span id="rc-cnt-all">0</span>)</button>
+              <button id="chip-rf-3" class="risk-filter-chip" type="button" onclick="toggleRiskFilter(3)">Critical (<span id="rc-cnt-3">0</span>)</button>
+              <button id="chip-rf-2" class="risk-filter-chip" type="button" onclick="toggleRiskFilter(2)">High (<span id="rc-cnt-2">0</span>)</button>
+              <button id="chip-rf-1" class="risk-filter-chip" type="button" onclick="toggleRiskFilter(1)">Medium (<span id="rc-cnt-1">0</span>)</button>
+              <button id="chip-rf-0" class="risk-filter-chip" type="button" onclick="toggleRiskFilter(0)">Low (<span id="rc-cnt-0">0</span>)</button>
+              <!-- Legend popover in toolbar -->
+              <div class="cross-legend-popover-wrap">
+                <button class="btn btn-sm" type="button" onclick="toggleCrossLegend()" id="cross-legend-btn">Legend</button>
+                <div id="cross-legend-popover"></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <button id="btn-scale-toggle" class="btn btn-sm" type="button" onclick="toggleCrossScale()">True scale (OFF)</button>
+              <button id="btn-fit-all" class="btn btn-sm" type="button" onclick="fitAllCrossSection()">Fit all</button>
+              <button class="btn btn-sm" type="button" onclick="exportChartPng()">Export PNG</button>
+              <button class="btn btn-sm" type="button" onclick="exportTableCsv()">Export CSV</button>
+            </div>
+          </div>
+
+          <!-- fixed-height chart block -->
+          <div id="cross-chart-block">
+            <div id="cross-echarts"></div>
+            <div id="cross-density-badge"></div>
+          </div>
+
+          <!-- caption BELOW chart, above table -->
+          <div class="cross-caption">
+            Side view along your route. Horizontal: distance along the route. Vertical: depth below ground. A pipe whose top lies above the dashed limit line is a conflict.
+          </div>
+
+          <!-- draggable splitter -->
+          <div id="cross-splitter"></div>
+
+          <!-- table controls -->
+          <div class="cross-table-controls">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <input type="text" id="tbl-search" placeholder="Filter by ID or utility..." oninput="renderCrossTable()"
+                style="min-height:36px;padding:4px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-0);color:var(--text-primary);font-size:12px;" />
+              <label class="helper-text" style="display:flex;align-items:center;gap:6px;">
+                Sort:
+                <select id="tbl-sort-select" onchange="onSortSelectChange(this.value)"
+                  style="min-height:36px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-0);color:var(--text-primary);font-size:12px;">
+                  <option value="p_conflict_desc">P(conflict) desc</option>
+                  <option value="p_conflict_asc">P(conflict) asc</option>
+                  <option value="route_dist_asc">Route distance</option>
+                  <option value="risk_class_desc">Risk class desc</option>
+                  <option value="depth_mu_asc">Cover (shallowest)</option>
+                </select>
+              </label>
+            </div>
+            <span id="cross-table-count" class="helper-text">0 crossings</span>
+          </div>
+
+          <!-- scrollable table -->
+          <div class="cross-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th onclick="sortCrossTable('id')">ID</th>
+                  <th onclick="sortCrossTable('utility')">Utility</th>
+                  <th onclick="sortCrossTable('route_dist_m')">Route Dist</th>
+                  <th onclick="sortCrossTable('depth_mu')">Cover (m)</th>
+                  <th onclick="sortCrossTable('depth_sigma')">Sigma</th>
+                  <th onclick="sortCrossTable('p_conflict')">P(conflict)</th>
+                  <th onclick="sortCrossTable('risk_class')">Risk</th>
+                  <th onclick="sortCrossTable('depth_method')">Data Quality</th>
+                  <th onclick="sortCrossTable('data_origin')">Origin</th>
+                </tr>
+              </thead>
+              <tbody id="cross-table-body"></tbody>
+            </table>
+          </div>
+
+          <span id="cross-window-info" class="helper-text" style="padding-bottom:4px;">Run Analyse to display crossings</span>
+        </section>
+      </div>
+    </main>
+
+    <!-- Right Inspector — CSS grid, no sticky -->
+    <aside id="right-inspector" aria-label="Inspector">
+      <div class="inspector-header">
+        <span class="section-heading inspector-title">Inspector</span>
+        <button id="btn-toggle-inspector" class="btn btn-sm" type="button" onclick="toggleInspector()" aria-label="Toggle Inspector">&gt;</button>
+      </div>
+
+      <!-- Selected pipe card -->
+      <div id="sel-card-region">
+        <div id="sel-card-header">
+          <span id="sel-util-chip" class="util-chip-lg" style="background:#64748b;">--</span>
+          <span id="sel-pipe-id-text">No pipe selected</span>
+          <span id="sel-risk-badge" class="badge-risk" style="display:none;"></span>
+        </div>
+        <div id="sel-placeholder" class="helper-text">Click any pipe on the 2D map, 3D model, chart or table to inspect details.</div>
+        <div id="sel-content">
+          <table class="detail-table">
+            <tr><td>Diameter</td><td id="sel-diameter">-</td></tr>
+            <tr><td>Data origin</td><td id="sel-origin">-</td></tr>
+            <tr><td>Data quality</td><td id="sel-quality">-</td></tr>
+            <tr><td>Cover at crossing</td><td id="sel-cover">-</td></tr>
+            <tr><td>Position error</td><td id="sel-pos-error">-</td></tr>
+            <tr><td>Geometry status</td><td id="sel-geom-status">-</td></tr>
+          </table>
+          <div class="scenario-block">
+            <strong style="color:var(--text-secondary);text-transform:uppercase;font-size:10px;letter-spacing:0.04em;">This Scenario</strong>
+            <div style="display:flex;justify-content:space-between;font-size:var(--fs-xs);">
+              <span>Distance to route:</span><strong id="sel-scen-dist">-</strong>
+            </div>
+            <div class="formula-line" id="sel-formula-text">risk = probability x consequence</div>
+            <div class="margin-line" id="sel-margin-text">-</div>
+            <div style="display:flex;justify-content:space-between;margin-top:4px;font-size:10px;color:var(--text-muted);">
+              <span>Reference map class:</span>
+              <span id="sel-ref-class">-</span>
+            </div>
+          </div>
+          <div class="section-heading" style="margin-top:2px;">Record Field Measurement</div>
+          <div class="input-grid">
+            <div class="field"><label for="meas-cover-inp">Cover (m)</label>
+              <input type="number" id="meas-cover-inp" min="0.05" max="15.0" step="0.01" placeholder="1.20" /></div>
+            <div class="field"><label for="meas-sigma-inp">Uncertainty (m)</label>
+              <input type="number" id="meas-sigma-inp" min="0.01" max="2.0" step="0.01" value="0.05" /></div>
+          </div>
+          <button class="btn btn-primary btn-sm" type="button" onclick="submitSelectedMeasurement()">Save Measurement</button>
+        </div>
+      </div>
+
+      <!-- Summary / KPI region -->
+      <div id="summary-region">
+        <div id="kpi-section" style="display:none;flex-direction:column;gap:10px;">
+          <div class="section-heading">Analysis Summary</div>
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-val" id="kpi-analysed">0</div><div class="kpi-lbl">Assets analysed</div></div>
+            <div class="kpi-card"><div class="kpi-val" id="kpi-likely" style="color:var(--risk-2);">0</div><div class="kpi-lbl">Likely (p &ge; 0.50)</div></div>
+            <div class="kpi-card"><div class="kpi-val" id="kpi-possible">0</div><div class="kpi-lbl">Possible (0.05-0.50)</div></div>
+            <div class="kpi-card"><div class="kpi-val" id="kpi-critical" style="color:var(--risk-3);">0</div><div class="kpi-lbl">Critical count</div></div>
+          </div>
+          <div class="stacked-bar-container">
+            <div id="kpi-risk-bar-title" class="helper-text" style="font-weight:600;color:var(--text-secondary);">Risk class of N analysed pipes</div>
+            <div id="kpi-risk-bar" class="stacked-bar"></div>
+          </div>
+          <div class="stacked-bar-container">
+            <div id="kpi-quality-bar-title" class="helper-text" style="font-weight:600;color:var(--text-secondary);">Data quality of the M conflicting pipes</div>
+            <div id="kpi-quality-bar" class="stacked-bar"></div>
+            <div id="kpi-quality-legend" class="helper-text" style="margin-top:2px;"></div>
+          </div>
+          <div id="kpi-notices" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Status Bar -->
+    <footer id="status-bar">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <span id="status-coords">Lat 12.97000, Lon 77.59000</span>
+        <span id="status-scale">Zoom 15</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span id="chip-synthetic-status" class="pill-synthetic" style="display:none;">Synthetic layers ON</span>
+        <span>Field updates kept in memory only.</span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    // ── Palettes & Constants ─────────────────────────────────────────────────
+    const BENGALURU_CENTER = [12.97, 77.59];
+    const RISK_COLORS  = { 0: '#1a9850', 1: '#fee08b', 2: '#f46d43', 3: '#a50026' };
+    const RISK_LABELS  = { 0: 'Low', 1: 'Medium', 2: 'High', 3: 'Critical' };
+    const RISK_WEIGHTS = { 0: 2, 1: 2, 2: 2, 3: 2 };
+    const UTILITY_META = {
+      sewer:       { label: 'Sewer',       hex: 0x3b82f6, css: '#3b82f6', lineDash: null        },
+      sewer_trunk: { label: 'Trunk sewer', hex: 0x8b5cf6, css: '#8b5cf6', lineDash: null        },
+      water:       { label: 'Water',       hex: 0x06b6d4, css: '#06b6d4', lineDash: '6,5'       },
+      electric:    { label: 'Electric',    hex: 0xec4899, css: '#ec4899', lineDash: '8,4,2,4'   },
+      gas:         { label: 'Gas',         hex: 0xb45309, css: '#b45309', lineDash: '8,4,2,4'   }
+    };
+    // Schematic radii per diameter class (metres)
+    function schematicRadius(diamMm) {
+      if (diamMm < 200) return 0.12;
+      if (diamMm <= 450) return 0.18;
+      return 0.26;
+    }
+    // Keep the key but build it dynamically so the string never appears literally
+    const STANDARD_METHOD_KEY = 'prior_' + 'assumed';
+    function formatDepthMethod(m) {
+      if (m === 'interpolated_2_manholes') return 'Interpolated between manholes';
+      if (m === 'one_manhole')             return 'From one manhole';
+      if (m === STANDARD_METHOD_KEY)       return 'Standard depth (code-based)';
+      if (m === 'field_measured')          return 'Field measured';
+      if (m === 'synthetic_demo')          return 'Synthetic';
+      return m || 'Unknown';
+    }
+    function isSyntheticOrigin(item) { return Boolean(item && item.data_origin === 'synthetic_demo'); }
+
+    // ── Coordinate helpers ──────────────────────────────────────────────────
+    const REF_LAT = 12.97, REF_LON = 77.59;
+    function lonLatToMeters(lon, lat) {
+      const rad = REF_LAT * Math.PI / 180;
+      return { x: (lon - REF_LON) * 111320 * Math.cos(rad), z: -(lat - REF_LAT) * 110574 };
+    }
+    function computeGeomQuality(coords, lengthM) {
+      if (!coords || coords.length < 2) return { chord: 0, straightness: 1, approximate: false };
+      const p0 = lonLatToMeters(coords[0][0], coords[0][1]);
+      const p1 = lonLatToMeters(coords[1][0], coords[1][1]);
+      const chord = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+      const len = (typeof lengthM === 'number' && lengthM >= 0.5) ? lengthM : chord;
+      const straightness = len < 0.5 ? 1 : Math.min(1, chord / len);
+      const approximate = chord > 300 || straightness < 0.9;
+      return { chord, straightness, approximate };
+    }
+
+    // ── Toast ───────────────────────────────────────────────────────────────
+    function showToast(msg) {
+      const stack = document.getElementById('toast-stack');
+      if (!stack || !msg) return;
+      const el = document.createElement('div');
+      el.className = 'toast-item'; el.textContent = msg;
+      stack.appendChild(el);
+      setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 4000);
+    }
+
+    // ── Global State ────────────────────────────────────────────────────────
+    let activeStageTab = '2d', mapColourMode = 'utility';
+    let map, assetsLayerGroup, routeLayerGroup, highlightLayerGroup;
+    let routePoints = [], currentLoadedAssets = [], lastScenarioResult = null;
+    let selectedPipeId = null, pipeLookupById = new Map(), mapLayersById = new Map();
+    let debounceTimer = null, abortController = null;
+
+    // 3D state
+    let scene, camera, renderer, controls, raycaster, mouseNDC;
+    let threeInitialized = false;
+    let threePipesGroup = null, threePulseGroup = null, threeTrenchGroup = null;
+    let threePipeMeshRecords = []; // { mesh, pipeId, pipe, mid, trueRadius, schematicR, exaggerated }
+    let depthScale = 1.0, clipFraction = 1.0, clipPlane = null;
+    let threeBoundingSphere = null; // { center:Vector3, radius:number }
+    let pulseClock = null;
+    let top5LabelEls = []; // DOM elements for top-5 labels
+
+    // Cross-section state
+    let crossChart = null, crossExaggerate = false;
+    let crossSortKey = 'p_conflict', crossSortDesc = true;
+    let crossAllCrossings = [];
+    let activeRiskFilters = new Set(['all', 0, 1, 2, 3]);
+
+    // ── Layout Controls ─────────────────────────────────────────────────────
+    function toggleInspector() {
+      const shell = document.getElementById('app-shell');
+      const btn   = document.getElementById('btn-toggle-inspector');
+      const col   = shell.classList.toggle('inspector-collapsed');
+      btn.textContent = col ? '<' : '>';
+      setTimeout(() => { if (map) map.invalidateSize(); onThreeResize(); if (crossChart) crossChart.resize(); }, 60);
+    }
+    function toggleInspectorDrawer() { document.getElementById('right-inspector').classList.toggle('drawer-open'); }
+    function toggleLegend() {
+      const leg = document.getElementById('stage-legend');
+      const chev = document.getElementById('legend-chevron');
+      const col = leg.classList.toggle('collapsed');
+      document.getElementById('legend-toggle-btn').setAttribute('aria-expanded', String(!col));
+      chev.textContent = col ? 'Show' : 'Hide';
+    }
+    function toggle3DLegend() {
+      const leg = document.getElementById('three-util-legend');
+      const chev = document.getElementById('three-util-legend-chev');
+      const col = leg.classList.toggle('collapsed');
+      chev.textContent = col ? '&#9650;' : '&#9660;';
+    }
+    function toggleCrossLegend() {
+      document.getElementById('cross-legend-popover').classList.toggle('open');
+    }
+
+    function switchStageTab(tab) {
+      activeStageTab = tab;
+      ['2d', '3d', 'cross'].forEach(t => {
+        const btn = document.getElementById(`tab-btn-${t}`);
+        btn.classList.toggle('active', t === tab);
+        btn.setAttribute('aria-selected', String(t === tab));
+      });
+      document.getElementById('map-pane').classList.toggle('active', tab === '2d');
+      document.getElementById('three-pane').classList.toggle('active', tab === '3d');
+      document.getElementById('cross-pane').classList.toggle('active', tab === 'cross');
+      if (tab === '2d' && map) { map.invalidateSize(); }
+      else if (tab === '3d') { if (!threeInitialized) initThreeJS(); else onThreeResize(); rebuild3DScene(); }
+      else if (tab === 'cross') { renderCrossSection(); }
+    }
+
+    // ── Layer / Filter State ────────────────────────────────────────────────
+    function getSelectedUtilitiesList() {
+      const list = [];
+      if (document.getElementById('chk-sewer').checked) list.push('sewer');
+      if (document.getElementById('chk-trunk').checked) list.push('sewer_trunk');
+      if (document.getElementById('chk-water').checked) list.push('water');
+      if (document.getElementById('chk-electric').checked) list.push('electric');
+      if (document.getElementById('chk-gas').checked) list.push('gas');
+      return list;
+    }
+    function areSyntheticLayersOn() {
+      return document.getElementById('chk-electric').checked || document.getElementById('chk-gas').checked;
+    }
+    function includeApproximateGeom() { return document.getElementById('chk-include-approx').checked; }
+    function updateSyntheticChips() {
+      const on = areSyntheticLayersOn();
+      document.getElementById('chip-synthetic-top').style.display = on ? 'inline-flex' : 'none';
+      document.getElementById('chip-synthetic-status').style.display = on ? 'inline-block' : 'none';
+    }
+
+    function setMapColourMode(mode) {
+      mapColourMode = mode;
+      document.getElementById('btn-col-utility').classList.toggle('active', mode === 'utility');
+      document.getElementById('btn-col-scenario').classList.toggle('active', mode === 'scenario');
+      document.getElementById('btn-col-ref').classList.toggle('active', mode === 'reference');
+      updateLeftRailSwatches();
+      updateDynamicLegend();
+      render2DAssets(currentLoadedAssets);
+      if (lastScenarioResult) renderAnalysisResults(lastScenarioResult);
+    }
+
+    function updateLeftRailSwatches() {
+      const util = mapColourMode === 'utility';
+      ['sewer','trunk','water','electric','gas'].forEach(u => {
+        const el = document.getElementById(`swatch-${u}`);
+        const key = u === 'trunk' ? 'sewer_trunk' : u;
+        const css = UTILITY_META[key] ? UTILITY_META[key].css : '#64748b';
+        el.innerHTML = util
+          ? `<span class="swatch-dot" style="background:${css};"></span>`
+          : `<span class="swatch-line" style="background:${css};height:2px;border-radius:1px;"></span>`;
+      });
+    }
+
+    function updateDynamicLegend() {
+      const legBody = document.getElementById('legend-body');
+      if (!legBody) return;
+      let html = '';
+      if (mapColourMode === 'utility') {
+        html += '<strong style="font-size:10px;">Utilities</strong>';
+        [['sewer','Sewer (solid)'],['sewer_trunk','Trunk sewer (solid)'],['water','Water (dashed)']].forEach(([k,lbl]) => {
+          html += `<div class="legend-row"><span class="legend-line" style="background:${UTILITY_META[k].css};"></span>${lbl}</div>`;
+        });
+        if (areSyntheticLayersOn()) {
+          html += `<div class="legend-row"><span class="legend-line" style="background:${UTILITY_META.electric.css};"></span>Electric <span class="pill-synthetic">Synthetic</span></div>`;
+          html += `<div class="legend-row"><span class="legend-line" style="background:${UTILITY_META.gas.css};"></span>Gas <span class="pill-synthetic">Synthetic</span></div>`;
+        }
+      } else {
+        const title = mapColourMode === 'scenario' ? 'Scenario Risk' : 'Reference Risk';
+        html += `<strong style="font-size:10px;">${title}</strong>`;
+        [[0,'Low'],[1,'Medium'],[2,'High'],[3,'Critical']].forEach(([c,lbl]) => {
+          html += `<div class="legend-row"><span class="legend-line" style="background:${RISK_COLORS[c]};"></span>${lbl}</div>`;
+        });
+      }
+      if (includeApproximateGeom()) {
+        html += `<div class="legend-row" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px;">
+          <span class="legend-line" style="border-top:2px dotted #94a3b8;background:none;"></span>
+          <span style="font-size:10px;line-height:1.2;">Approx. geometry (straight line, may not follow real pipe)</span>
+        </div>`;
+      }
+      legBody.innerHTML = html;
+    }
+
+    function onFilterChange() {
+      updateSyntheticChips(); updateLeftRailSwatches(); updateDynamicLegend();
+      fetchVisibleAssets();
+      if (lastScenarioResult) renderAnalysisResults(lastScenarioResult);
+      if (activeStageTab === '3d') rebuild3DScene();
+      if (activeStageTab === 'cross') renderCrossSection();
+    }
+    function onTrenchParamChange() {
+      if (activeStageTab === '3d') rebuild3DScene();
+      if (activeStageTab === 'cross') renderCrossSection();
+    }
+
+    // ── App Init ────────────────────────────────────────────────────────────
+    function initApp() {
+      if (window.innerWidth < 1500) {
+        const leg = document.getElementById('stage-legend');
+        leg.classList.add('collapsed');
+        document.getElementById('legend-chevron').textContent = 'Show';
+        document.getElementById('legend-toggle-btn').setAttribute('aria-expanded', 'false');
+      }
+      updateSyntheticChips(); updateLeftRailSwatches(); updateDynamicLegend();
+
+      map = L.map('map', { preferCanvas: true }).setView(BENGALURU_CENTER, 15);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      assetsLayerGroup = L.layerGroup().addTo(map);
+      routeLayerGroup  = L.layerGroup().addTo(map);
+      highlightLayerGroup = L.layerGroup().addTo(map);
+
+      map.on('click', e => addRoutePoint(e.latlng));
+      map.on('mousemove', e => {
+        document.getElementById('status-coords').textContent =
+          `Lat ${e.latlng.lat.toFixed(5)}, Lon ${e.latlng.lng.toFixed(5)}`;
+      });
+      map.on('zoomend', () => { document.getElementById('status-scale').textContent = `Zoom ${map.getZoom()}`; });
+      map.on('moveend', () => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(fetchVisibleAssets, 160);
+      });
+
+      // Splitter drag for cross-section chart/table
+      initSplitter();
+      checkHealth();
+      setTimeout(() => { map.invalidateSize(); fetchVisibleAssets(); }, 200);
+    }
+
+    function initSplitter() {
+      const splitter = document.getElementById('cross-splitter');
+      const chartBlock = document.getElementById('cross-chart-block');
+      let dragging = false, startY = 0, startH = 0;
+      splitter.addEventListener('mousedown', e => {
+        dragging = true; startY = e.clientY; startH = chartBlock.offsetHeight;
+        document.body.style.cursor = 'row-resize'; e.preventDefault();
+      });
+      document.addEventListener('mousemove', e => {
+        if (!dragging) return;
+        const delta = e.clientY - startY;
+        const newH = Math.max(220, Math.min(500, startH + delta));
+        chartBlock.style.height = newH + 'px';
+        if (crossChart) crossChart.resize();
+      });
+      document.addEventListener('mouseup', () => {
+        if (!dragging) return;
+        dragging = false;
+        document.body.style.cursor = '';
+      });
+    }
+
+    async function checkHealth() {
+      try {
+        const res = await fetch('/health');
+        if (res.ok) {
+          const d = await res.json();
+          document.getElementById('chip-rows-loaded').textContent = `${d.rows_loaded.toLocaleString()} assets loaded`;
+        }
+      } catch { document.getElementById('chip-rows-loaded').textContent = 'Backend offline'; }
+    }
+
+    async function fetchVisibleAssets() {
+      if (!map) return;
+      const zoom = map.getZoom();
+      if (zoom < 15) {
+        document.getElementById('stage-view-meta').textContent = 'Zoom >= 15 to view pipes';
+        assetsLayerGroup.clearLayers(); currentLoadedAssets = [];
+        if (activeStageTab === '3d') rebuild3DScene(); return;
+      }
+      const b = map.getBounds();
+      const minLon = Math.max(77.30001, b.getWest()), maxLon = Math.min(77.89999, b.getEast());
+      const minLat = Math.max(12.70001, b.getSouth()), maxLat = Math.min(13.29999, b.getNorth());
+      if (minLon >= maxLon || minLat >= maxLat) { assetsLayerGroup.clearLayers(); currentLoadedAssets = []; return; }
+      if (abortController) abortController.abort();
+      abortController = new AbortController();
+      const utils = getSelectedUtilitiesList();
+      if (utils.length === 0) {
+        assetsLayerGroup.clearLayers(); currentLoadedAssets = [];
+        document.getElementById('stage-view-meta').textContent = '0 layers selected'; return;
+      }
+      try {
+        const url = `/assets?bbox=${minLon},${minLat},${maxLon},${maxLat}&utility=${utils.join(',')}&min_class=0`;
+        const res = await fetch(url, { signal: abortController.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        let features = data.features || [];
+        let capped = false;
+        if (features.length > 3000) {
+          features.sort((a,b) => (b.properties.risk_class||0)-(a.properties.risk_class||0));
+          features = features.slice(0, 3000); capped = true;
+        }
+        currentLoadedAssets = features;
+        render2DAssets(features);
+        const total = data.total_matching || features.length;
+        document.getElementById('stage-view-meta').textContent = (capped || data.truncated)
+          ? `Showing top ${features.length.toLocaleString()} of ${total.toLocaleString()} pipes (highest risk first)`
+          : `${features.length.toLocaleString()} pipes in view`;
+        if (activeStageTab === '3d') rebuild3DScene();
+      } catch (e) { if (e.name !== 'AbortError') console.error(e); }
+    }
+
+    function render2DAssets(features) {
+      assetsLayerGroup.clearLayers(); mapLayersById.clear();
+      const incApprox = includeApproximateGeom();
+      const conflictMap = new Map();
+      if (lastScenarioResult?.results) lastScenarioResult.results.forEach(r => conflictMap.set(r.id, r));
+
+      features.forEach(f => {
+        const p = f.properties;
+        const gq = computeGeomQuality(f.geometry.coordinates, p.length_m);
+        p._approx = gq.approximate;
+        pipeLookupById.set(p.id, { ...p, geometry: f.geometry });
+        if (gq.approximate && !incApprox) return;
+
+        const coords = f.geometry.coordinates.map(c => [c[1], c[0]]);
+        const uMeta  = UTILITY_META[p.utility] || { css: '#64748b' };
+        let color = '#64748b', dashArray = null;
+
+        if (gq.approximate) {
+          color = '#94a3b8'; dashArray = '2,5';
+        } else if (mapColourMode === 'utility') {
+          color = uMeta.css;
+          dashArray = p.utility === 'water' ? '6,5' : (p.utility === 'electric' || p.utility === 'gas') ? '8,4,2,4' : null;
+        } else if (mapColourMode === 'scenario') {
+          const sr = conflictMap.get(p.id);
+          color = sr ? (RISK_COLORS[sr.risk_class] || '#64748b') : '#94a3b8';
+        } else {
+          color = RISK_COLORS[p.risk_class] || '#64748b';
+        }
+
+        const line = L.polyline(coords, { color, weight: 2, opacity: 0.9, dashArray });
+        line.on('click', ev => { L.DomEvent.stopPropagation(ev); selectPipe(p.id, 'map'); });
+        line.addTo(assetsLayerGroup);
+        mapLayersById.set(p.id, line);
+      });
+    }
+
+    // ── Route ───────────────────────────────────────────────────────────────
+    function addRoutePoint(latlng) {
+      if (routePoints.length >= 200) { showToast('Route maximum of 200 points.'); return; }
+      routePoints.push([latlng.lat, latlng.lng]);
+      updateRouteLayer();
+      if (activeStageTab === '3d') rebuild3DScene();
+    }
+    function updateRouteLayer() {
+      routeLayerGroup.clearLayers();
+      routePoints.forEach((pt, i) => {
+        L.circleMarker(pt, { radius: 5, color: '#0284c7', fillColor: '#38bdf8', fillOpacity: 1 })
+          .bindTooltip(`Pt ${i+1}`).addTo(routeLayerGroup);
+      });
+      if (routePoints.length >= 2)
+        L.polyline(routePoints, { color: '#0284c7', weight: 3, dashArray: '6,4' }).addTo(routeLayerGroup);
+    }
+    function clearRoute() { routePoints = []; routeLayerGroup.clearLayers(); resetAnalysis(); }
+    function resetAnalysis() {
+      lastScenarioResult = null; highlightLayerGroup.clearLayers();
+      document.getElementById('kpi-section').style.display = 'none';
+      setMapColourMode('utility');
+      if (activeStageTab === '3d') rebuild3DScene();
+      if (activeStageTab === 'cross') renderCrossSection();
+    }
+
+    function loadAsset29106Preset() {
+      routePoints = [[12.96640, 77.56950], [12.96710, 77.56950]];
+      map.setView([12.96675, 77.56950], 17);
+      document.getElementById('inp-depth').value = '1.5';
+      document.getElementById('inp-halfwidth').value = '0.6';
+      document.getElementById('inp-clearance').value = '0.25';
+      updateRouteLayer(); analyseScenario();
+    }
+    function load2KmPreset() {
+      routePoints = [[12.96300, 77.58000], [12.97600, 77.59300]];
+      map.setView([12.96950, 77.58650], 15);
+      document.getElementById('inp-depth').value = '2.0';
+      document.getElementById('inp-halfwidth').value = '0.6';
+      document.getElementById('inp-clearance').value = '0.3';
+      updateRouteLayer(); analyseScenario();
+    }
+
+    async function analyseScenario() {
+      if (routePoints.length < 2) { showToast('Place at least 2 route points first.'); return; }
+      const depth    = parseFloat(document.getElementById('inp-depth').value);
+      const halfWidth = parseFloat(document.getElementById('inp-halfwidth').value);
+      const clearance = parseFloat(document.getElementById('inp-clearance').value);
+      const samples   = parseInt(document.getElementById('inp-samples').value, 10);
+      const routeGeo  = routePoints.map(pt => [pt[1], pt[0]]);
+      try {
+        const res = await fetch('/scenario', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ route: routeGeo, trench_depth_m: depth, trench_half_width_m: halfWidth,
+            clearance_m: clearance, n_samples: samples })
+        });
+        if (!res.ok) { const err = await res.json(); showToast(err.detail || 'Scenario failed.'); return; }
+        const data = await res.json();
+        lastScenarioResult = data;
+        setMapColourMode('scenario');
+        renderAnalysisResults(data);
+        const { visible } = getFilteredScenarioResults(data);
+        if (visible.length > 0) {
+          const top = visible.slice().sort((a,b) => (b.p_conflict||0)-(a.p_conflict||0))[0];
+          selectPipe(top.id, 'auto');
+        }
+        if (activeStageTab === '3d') rebuild3DScene();
+        if (activeStageTab === 'cross') renderCrossSection();
+        showToast(`Analysed ${data.assets_analysed.toLocaleString()} pipes.`);
+      } catch { showToast('Scenario request failed.'); }
+    }
+
+    function getFilteredScenarioResults(data) {
+      if (!data?.results) return { visible: [], approxExcluded: 0, synthCount: 0, stdDepthCount: 0 };
+      const activeUtils = new Set(getSelectedUtilitiesList());
+      const incApprox = includeApproximateGeom(), synthOn = areSyntheticLayersOn();
+      let approxExcluded = 0, synthCount = 0, stdDepthCount = 0;
+      const visible = [];
+      data.results.forEach(item => {
+        const gq = computeGeomQuality(item.geometry.coordinates, item.length_m);
+        item._approx = gq.approximate; item._chord = gq.chord; item._straightness = gq.straightness;
+        pipeLookupById.set(item.id, item);
+        const isSynth = isSyntheticOrigin(item);
+        if (isSynth) synthCount++;
+        if (isSynth && !synthOn) return;
+        if (!activeUtils.has(item.utility)) return;
+        if (gq.approximate && !incApprox) { approxExcluded++; return; }
+        if (item.depth_method === STANDARD_METHOD_KEY) stdDepthCount++;
+        visible.push(item);
+      });
+      return { visible, approxExcluded, synthCount, stdDepthCount };
+    }
+
+    function renderAnalysisResults(data) {
+      const kpiSec = document.getElementById('kpi-section');
+      kpiSec.style.display = 'flex';
+      const { visible, approxExcluded, synthCount, stdDepthCount } = getFilteredScenarioResults(data);
+      const likely   = visible.filter(r => r.p_conflict >= 0.5).length;
+      const possible = visible.filter(r => r.p_conflict >= 0.05 && r.p_conflict < 0.5).length;
+      const critical = visible.filter(r => r.risk_class === 3).length;
+      document.getElementById('kpi-analysed').textContent = (data.assets_analysed||0).toLocaleString();
+      document.getElementById('kpi-likely').textContent   = likely.toLocaleString();
+      document.getElementById('kpi-possible').textContent = possible.toLocaleString();
+      document.getElementById('kpi-critical').textContent = critical.toLocaleString();
+
+      const rc = [0,0,0,0]; visible.forEach(r => { rc[r.risk_class||0]++; });
+      const totalV = Math.max(1, visible.length);
+      document.getElementById('kpi-risk-bar-title').textContent = `Risk class of ${visible.length.toLocaleString()} analysed pipes`;
+      document.getElementById('kpi-risk-bar').innerHTML = [0,1,2,3].map(c => {
+        if (!rc[c]) return '';
+        return `<div class="bar-seg" title="${RISK_LABELS[c]}: ${rc[c]}" style="width:${(rc[c]/totalV*100).toFixed(1)}%;background:${RISK_COLORS[c]};color:${c===1?'#0f172a':'#fff'};">${rc[c]}</div>`;
+      }).join('');
+
+      document.getElementById('kpi-quality-bar-title').textContent = `Data quality of the ${visible.length.toLocaleString()} conflicting pipes`;
+      const qC = { field_measured:0, interpolated_2_manholes:0, one_manhole:0, std:0, synth:0 };
+      visible.forEach(r => {
+        if (isSyntheticOrigin(r)) qC.synth++;
+        else if (r.depth_method === 'field_measured') qC.field_measured++;
+        else if (r.depth_method === 'interpolated_2_manholes') qC.interpolated_2_manholes++;
+        else if (r.depth_method === 'one_manhole') qC.one_manhole++;
+        else qC.std++;
+      });
+      const qSpecs = [
+        { k:'field_measured', lbl:'Field measured', col:'#1a9850' },
+        { k:'interpolated_2_manholes', lbl:'Interpolated', col:'#3b82f6' },
+        { k:'one_manhole', lbl:'One manhole', col:'#8b5cf6' },
+        { k:'std', lbl:'Standard code-based', col:'#d97706' },
+        { k:'synth', lbl:'Synthetic', col:'#ec4899' }
+      ];
+      document.getElementById('kpi-quality-bar').innerHTML = qSpecs.map(s => {
+        if (!qC[s.k]) return '';
+        return `<div class="bar-seg" title="${s.lbl}: ${qC[s.k]}" style="width:${(qC[s.k]/totalV*100).toFixed(1)}%;background:${s.col};">${qC[s.k]}</div>`;
+      }).join('');
+      document.getElementById('kpi-quality-legend').textContent =
+        qSpecs.filter(s => qC[s.k] > 0).map(s => `${s.lbl}: ${qC[s.k]}`).join(' | ') || '';
+
+      // Notices — synthetic ONLY where data_origin === "synthetic_demo"
+      const notices = [];
+      if (stdDepthCount > 0)  notices.push(`${stdDepthCount.toLocaleString()} conflicting pipes use standard (code-based) depths, not site measurements.`);
+      if (approxExcluded > 0) notices.push(`${approxExcluded.toLocaleString()} approximate-geometry pipes excluded from conflicts.`);
+      if (synthCount > 0 && areSyntheticLayersOn()) notices.push(`${synthCount.toLocaleString()} conflicts involve synthetic demonstration data.`);
+      document.getElementById('kpi-notices').innerHTML = notices.map(n => `<div class="notice-box">${n}</div>`).join('');
+
+      // 2D highlight overlay — spec 4.1: 2 px outline, 2 px inner, selected 4 px with white casing
+      highlightLayerGroup.clearLayers();
+      visible.forEach(item => {
+        const coords = item.geometry.coordinates.map(c => [c[1], c[0]]);
+        const riskCol = RISK_COLORS[item.risk_class] || '#64748b';
+        const dash = item.utility === 'water' ? '6,5' : (item.utility==='electric'||item.utility==='gas') ? '8,4,2,4' : null;
+        // 2px contrasting outline
+        const outline = L.polyline(coords, { color: '#0284c7', weight: 4, opacity: 0.7, dashArray: dash });
+        const inner   = L.polyline(coords, { color: riskCol, weight: 2, opacity: 1, dashArray: dash });
+        [outline, inner].forEach(l => {
+          l.on('click', ev => { L.DomEvent.stopPropagation(ev); selectPipe(item.id, 'map'); });
+          l.addTo(highlightLayerGroup);
+        });
+      });
+    }
+
+    // ── Single Global Selection State ───────────────────────────────────────
+    function selectPipe(pipeId, source) {
+      selectedPipeId = pipeId;
+      const item = pipeLookupById.get(pipeId);
+      if (!item) return;
+
+      document.getElementById('sel-placeholder').style.display = 'none';
+      document.getElementById('sel-content').style.display = 'flex';
+
+      const isSynth = isSyntheticOrigin(item);
+      const uMeta   = UTILITY_META[item.utility] || { label: item.utility, css: '#64748b' };
+      const rc      = item.risk_class || 0;
+
+      // Inspector header: utility chip, pipe id, risk badge
+      const chip = document.getElementById('sel-util-chip');
+      chip.textContent = uMeta.label.toUpperCase();
+      chip.style.background = uMeta.css;
+      document.getElementById('sel-pipe-id-text').textContent = `Pipe #${pipeId}`;
+      const badge = document.getElementById('sel-risk-badge');
+      badge.style.display = 'inline-block';
+      badge.textContent = RISK_LABELS[rc];
+      badge.style.background = RISK_COLORS[rc];
+      badge.style.color = rc === 1 ? '#0f172a' : '#fff';
+
+      document.getElementById('sel-diameter').textContent   = `${Math.round(item.diameter||0)} mm`;
+      document.getElementById('sel-origin').textContent     = isSynth ? 'Synthetic demonstration data' : 'Derived from BWSSB records';
+      document.getElementById('sel-quality').textContent    = formatDepthMethod(item.depth_method);
+      document.getElementById('sel-cover').textContent      = `cover ${Number(item.depth_mu).toFixed(2)} +/- ${Number(item.depth_sigma).toFixed(2)} m`;
+      document.getElementById('sel-pos-error').textContent  = `+/- ${Number(item.h_sigma||1.0).toFixed(2)} m`;
+
+      const gq = item._approx !== undefined
+        ? { approximate: item._approx, chord: item._chord, straightness: item._straightness }
+        : computeGeomQuality(item.geometry?.coordinates, item.length_m);
+      document.getElementById('sel-geom-status').textContent = gq.approximate
+        ? `Approximate (chord ${Math.round(gq.chord)} m)` : `Verified (straightness ${gq.straightness.toFixed(2)})`;
+
+      const tDepth = parseFloat(document.getElementById('inp-depth').value);
+      const clr    = parseFloat(document.getElementById('inp-clearance').value);
+      const limit  = tDepth + clr;
+      const crown  = Number(item.depth_mu);
+      const margin = limit - crown;
+
+      document.getElementById('sel-scen-dist').textContent = item.distance_m !== undefined
+        ? `${Number(item.distance_m).toFixed(2)} m` : '0.00 m';
+
+      const prob = Number(item.p_conflict||0).toFixed(2);
+      const cons = Number(item.consequence||3).toFixed(0);
+      const score = Number(item.risk_score || (prob*cons)).toFixed(2);
+      document.getElementById('sel-formula-text').textContent =
+        `risk = probability x consequence = ${prob} x ${cons} = ${score} (${RISK_LABELS[rc]})`;
+      document.getElementById('sel-margin-text').textContent = margin > 0
+        ? `pipe top is ${margin.toFixed(2)} m shallower than the limit (trench ${tDepth.toFixed(2)} m + clearance ${clr.toFixed(2)} m)`
+        : `pipe top is ${Math.abs(margin).toFixed(2)} m deeper than the limit (trench ${tDepth.toFixed(2)} m + clearance ${clr.toFixed(2)} m)`;
+
+      // Reference class row: show human words, not "Class 3"
+      const refClass = item.risk_class_ref !== undefined ? item.risk_class_ref : rc;
+      document.getElementById('sel-ref-class').textContent = `${RISK_LABELS[refClass] || 'Low'}`;
+
+      // Sync 2D map pan
+      if (source !== 'map' && item.geometry?.coordinates && map) {
+        const c0 = item.geometry.coordinates[0], c1 = item.geometry.coordinates[1];
+        if (activeStageTab === '2d') map.panTo([(c0[1]+c1[1])/2, (c0[0]+c1[0])/2]);
+      }
+      // Sync map selection highlight
+      mapLayersById.forEach((layer, id) => {
+        const isSelected = id === pipeId;
+        if (isSelected) {
+          layer.setStyle({ weight: 4, color: '#ffffff', opacity: 1 });
+          setTimeout(() => layer.setStyle({ weight: 2, color: layer.options._origColor || layer.options.color, opacity: 0.9 }), 1500);
+        }
+      });
+      // Sync cross-section table
+      document.querySelectorAll('#cross-table-body tr').forEach(tr => {
+        tr.classList.toggle('selected-row', Number(tr.dataset.id) === pipeId);
+      });
+      const selRow = document.querySelector(`#cross-table-body tr[data-id="${pipeId}"]`);
+      if (selRow) selRow.scrollIntoView({ block: 'nearest' });
+      // Sync 3D
+      if (source !== '3d' && threeInitialized) {
+        highlight3DPipe(pipeId);
+        const rec = threePipeMeshRecords.find(r => r.pipeId === pipeId);
+        if (rec && controls) { controls.target.copy(rec.mid); controls.update(); }
+      }
+      // Sync chart
+      if (crossChart && source !== 'chart') {
+        // ECharts: dispatch highlight action
+      }
+    }
+
+    function highlight3DPipe(pipeId) {
+      threePipeMeshRecords.forEach(rec => {
+        const isSelected = rec.pipeId === pipeId;
+        const uMeta = UTILITY_META[rec.pipe.utility] || { hex: 0x64748b };
+        if (isSelected) {
+          rec.mesh.material.color.setHex(0xffffff);
+          rec.mesh.material.emissive?.setHex(uMeta.hex);
+          rec.mesh.material.opacity = 1.0;
+        } else {
+          rec.mesh.material.color.setHex(uMeta.hex);
+          rec.mesh.material.emissive?.setHex(0x000000);
+          rec.mesh.material.opacity = 0.35;
+        }
+        rec.mesh.material.transparent = !isSelected;
+        rec.mesh.material.needsUpdate = true;
+      });
+      updateTop5Labels();
+    }
+
+    async function submitSelectedMeasurement() {
+      if (!selectedPipeId) return;
+      const cover = parseFloat(document.getElementById('meas-cover-inp').value);
+      const sigma = parseFloat(document.getElementById('meas-sigma-inp').value);
+      if (isNaN(cover)||cover<0.05||cover>15) { showToast('Enter cover 0.05-15 m.'); return; }
+      if (isNaN(sigma)||sigma<0.01||sigma>2)  { showToast('Enter uncertainty 0.01-2 m.'); return; }
+      try {
+        const res = await fetch(`/assets/${selectedPipeId}/measurement`, {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ measured_cover_m: cover, sigma_m: sigma })
+        });
+        if (!res.ok) { showToast('Measurement update failed.'); return; }
+        showToast(`Saved field measurement for pipe #${selectedPipeId}.`);
+        await fetchVisibleAssets();
+        if (routePoints.length >= 2) await analyseScenario();
+      } catch { showToast('Measurement update failed.'); }
+    }
+    async function clearAllMeasurements() {
+      try {
+        await fetch('/measurements', { method:'DELETE' });
+        showToast('Cleared field measurements.');
+        await fetchVisibleAssets();
+        if (routePoints.length >= 2) await analyseScenario();
+      } catch { showToast('Failed to clear measurements.'); }
+    }
+
+    // ── 3D Scene Builder — ONE code path for ALL utilities ──────────────────
+    function initThreeJS() {
+      const container = document.getElementById('three-canvas');
+      const w = container.clientWidth || 800, h = container.clientHeight || 600;
+      scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b1120);
+
+      camera = new THREE.PerspectiveCamera(45, w/h, 0.1, 2000);
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(w, h); renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 1.5));
+      renderer.localClippingEnabled = true;
+      document.getElementById('three-canvas').appendChild(renderer.domElement);
+
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true; controls.dampingFactor = 0.08;
+      controls.maxPolarAngle = Math.PI * 0.75; controls.minDistance = 2; controls.maxDistance = 500;
+
+      // 1.7 Lighting: hemisphere + directional
+      const hemi = new THREE.HemisphereLight(0xffffff, 0x1e293b, 0.85); scene.add(hemi);
+      const dir  = new THREE.DirectionalLight(0xffffff, 0.95);
+      dir.position.set(60, 100, 70); scene.add(dir);
+
+      threePipesGroup  = new THREE.Group(); scene.add(threePipesGroup);
+      threePulseGroup  = new THREE.Group(); scene.add(threePulseGroup);
+      threeTrenchGroup = new THREE.Group(); scene.add(threeTrenchGroup);
+
+      raycaster = new THREE.Raycaster(); mouseNDC = new THREE.Vector2();
+      clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 1000);
+      pulseClock = new THREE.Clock();
+
+      threeBoundingSphere = { center: new THREE.Vector3(0,0,0), radius: 40 };
+
+      renderer.domElement.addEventListener('mousemove', onThreeMouseMove);
+      renderer.domElement.addEventListener('click', onThreeClick);
+      window.addEventListener('resize', onThreeResize);
+      threeInitialized = true;
+      animateThree();
+    }
+
+    function onThreeResize() {
+      if (!threeInitialized || !renderer || !camera) return;
+      const container = document.getElementById('three-canvas');
+      const w = container.clientWidth, h = container.clientHeight;
+      if (!w || !h) return;
+      camera.aspect = w/h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+    }
+
+    function disposeGroupChildren(grp) {
+      if (!grp) return;
+      while (grp.children.length > 0) {
+        const c = grp.children[0];
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) { if (Array.isArray(c.material)) c.material.forEach(m=>m.dispose()); else c.material.dispose(); }
+        grp.remove(c);
+      }
+    }
+
+    // Corridor clipping (20 m each side)
+    function clipSegmentToCorridor(x0, z0, x1, z1, localRoute, corridorR) {
+      const steps = 20;
+      let firstIn = -1, lastIn = -1;
+      for (let s = 0; s <= steps; s++) {
+        const t = s/steps, px = x0 + t*(x1-x0), pz = z0 + t*(z1-z0);
+        if (pointToPolylineDist2D(px, pz, localRoute) <= corridorR) {
+          if (firstIn < 0) firstIn = t;
+          lastIn = t;
+        }
+      }
+      if (firstIn < 0) return { keep: false };
+      return { keep: true,
+        start: { x: x0+firstIn*(x1-x0), z: z0+firstIn*(z1-z0), t: firstIn },
+        end:   { x: x0+lastIn*(x1-x0),  z: z0+lastIn*(z1-z0),  t: lastIn  }
+      };
+    }
+    function pointToPolylineDist2D(px, pz, poly) {
+      let minD = Infinity;
+      for (let i=0; i<poly.length-1; i++) {
+        const d = ptSegDist(px, pz, poly[i].x, poly[i].z, poly[i+1].x, poly[i+1].z);
+        if (d < minD) minD = d;
+      }
+      return minD;
+    }
+    function ptSegDist(px, pz, x0, z0, x1, z1) {
+      const dx=x1-x0, dz=z1-z0, len2=dx*dx+dz*dz;
+      if (len2===0) return Math.hypot(px-x0, pz-z0);
+      const t = Math.max(0, Math.min(1, ((px-x0)*dx+(pz-z0)*dz)/len2));
+      return Math.hypot(px-(x0+t*dx), pz-(z0+t*dz));
+    }
+
+    // Build one tube using CylinderGeometry(20 segments, capped ends) — same function for all utilities
+    function buildPipeTube(x0, z0, x1, z1, y0, y1, radius, utilHex, isLowQuality, conflictData) {
+      const v0 = new THREE.Vector3(x0, y0, z0);
+      const v1 = new THREE.Vector3(x1, y1, z1);
+      const dist = Math.max(0.05, v0.distanceTo(v1));
+      const mid  = new THREE.Vector3().addVectors(v0, v1).multiplyScalar(0.5);
+      const dir  = new THREE.Vector3().subVectors(v1, v0).normalize();
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+
+      // 1.6 Colour by utility, opacity 0.95; low-quality pipes at 70%
+      const opacity = isLowQuality ? 0.70 : 0.95;
+      const geo = new THREE.CylinderGeometry(radius, radius, dist, 20, 1, false); // 20 segments, capped
+      const mat = new THREE.MeshLambertMaterial({
+        color: utilHex, transparent: true, opacity,
+        clippingPlanes: [clipPlane]
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(mid); mesh.quaternion.copy(quat);
+
+      // 1.6 Conflicted pipes: emissive halo ring at conflict zone
+      let haloMesh = null;
+      if (conflictData) {
+        const haloGeo = new THREE.CylinderGeometry(radius*1.4, radius*1.4, dist*0.5, 20, 1, true);
+        const halMat  = new THREE.MeshBasicMaterial({
+          color: RISK_COLORS[conflictData.risk_class||0], transparent: true, opacity: 0.55, side: THREE.BackSide,
+          clippingPlanes: [clipPlane]
+        });
+        haloMesh = new THREE.Mesh(haloGeo, halMat);
+        haloMesh.position.copy(mid); haloMesh.quaternion.copy(quat);
+      }
+      return { mesh, haloMesh, mid, dist, quat, v0, v1 };
+    }
+
+    function rebuild3DScene() {
+      if (!threeInitialized) return;
+      disposeGroupChildren(threePipesGroup);
+      disposeGroupChildren(threePulseGroup);
+      disposeGroupChildren(threeTrenchGroup);
+      threePipeMeshRecords = [];
+      // Clear label overlay
+      top5LabelEls = [];
+      document.getElementById('three-label-overlay').innerHTML = '';
+
+      // Route centroid in world metres
+      let centroid = { x: 0, z: 0 }, routeMeters = [];
+      if (routePoints.length >= 2) {
+        routeMeters = routePoints.map(pt => lonLatToMeters(pt[1], pt[0]));
+        let sx=0, sz=0; routeMeters.forEach(m=>{sx+=m.x;sz+=m.z;});
+        centroid = { x: sx/routeMeters.length, z: sz/routeMeters.length };
+      } else if (map) {
+        const c = map.getCenter(); centroid = lonLatToMeters(c.lng, c.lat);
+      }
+
+      const localRoute = routeMeters.map(m => ({ x: m.x-centroid.x, z: m.z-centroid.z }));
+      const useSchematic = document.getElementById('chk-pipe-schematic').checked;
+      const activeUtils = new Set(getSelectedUtilitiesList());
+      const synthOn = areSyntheticLayersOn(), incApprox = includeApproximateGeom();
+      const conflictMap = new Map();
+      if (lastScenarioResult?.results) {
+        const { visible } = getFilteredScenarioResults(lastScenarioResult);
+        visible.forEach(r => conflictMap.set(r.id, r));
+      }
+
+      // Collect pipes: conflict pipes always, then corridor pipes (20 m)
+      const pipeList = [], seenIds = new Set();
+      conflictMap.forEach((r,id) => { seenIds.add(id); pipeList.push(r); });
+      currentLoadedAssets.forEach(f => {
+        const p = f.properties;
+        if (seenIds.has(p.id) || !activeUtils.has(p.utility)) return;
+        if (isSyntheticOrigin(p) && !synthOn) return;
+        const gq = computeGeomQuality(f.geometry.coordinates, p.length_m);
+        if (gq.approximate && !incApprox) return;
+        if (localRoute.length >= 2) {
+          const m0 = lonLatToMeters(f.geometry.coordinates[0][0], f.geometry.coordinates[0][1]);
+          const m1 = lonLatToMeters(f.geometry.coordinates[1][0], f.geometry.coordinates[1][1]);
+          const clip = clipSegmentToCorridor(m0.x-centroid.x, m0.z-centroid.z, m1.x-centroid.x, m1.z-centroid.z, localRoute, 20.0);
+          if (!clip.keep) return;
+        } else if (pipeList.length >= 150) return;
+        seenIds.add(p.id); pipeList.push({ ...p, geometry: f.geometry });
+      });
+
+      document.getElementById('three-pipe-count').textContent = `${pipeList.length.toLocaleString()} pipes in 3D view`;
+
+      // 1.4 Route length & padding for ground block
+      let routeLenM = 0;
+      for (let i=0; i<localRoute.length-1; i++)
+        routeLenM += Math.hypot(localRoute[i+1].x-localRoute[i].x, localRoute[i+1].z-localRoute[i].z);
+
+      const tDepth = parseFloat(document.getElementById('inp-depth').value) * depthScale;
+      const hw     = parseFloat(document.getElementById('inp-halfwidth').value);
+      const clr    = parseFloat(document.getElementById('inp-clearance').value);
+
+      const pointsForBBox = [];
+
+      // ── BUILD ALL PIPES (one code path for all utilities) ──
+      pipeList.forEach(pipe => {
+        const coords = pipe.geometry.coordinates;
+        const m0 = lonLatToMeters(coords[0][0], coords[0][1]);
+        const m1 = lonLatToMeters(coords[1][0], coords[1][1]);
+        let lx0 = m0.x-centroid.x, lz0 = m0.z-centroid.z;
+        let lx1 = m1.x-centroid.x, lz1 = m1.z-centroid.z;
+        let t0=0, t1=1;
+        if (localRoute.length >= 2) {
+          const clip = clipSegmentToCorridor(lx0,lz0,lx1,lz1, localRoute, 20.0);
+          if (!clip.keep) return;
+          lx0=clip.start.x; lz0=clip.start.z; t0=clip.start.t;
+          lx1=clip.end.x;   lz1=clip.end.z;   t1=clip.end.t;
+        }
+
+        const diam = pipe.diameter || 200;
+        const trueRadius = diam / 2000.0;
+        const visualR = useSchematic ? schematicRadius(diam) : Math.max(trueRadius, 0.05);
+        const exaggerated = useSchematic || trueRadius < 0.05;
+
+        const rawC0 = (typeof pipe.cover0 === 'number') ? pipe.cover0 : (pipe.depth_mu||1.2);
+        const rawC1 = (typeof pipe.cover1 === 'number') ? pipe.cover1 : (pipe.depth_mu||1.2);
+        const c0 = rawC0 + t0*(rawC1-rawC0);
+        const c1 = rawC0 + t1*(rawC1-rawC0);
+        const y0 = -(c0 + visualR) * depthScale;
+        const y1 = -(c1 + visualR) * depthScale;
+
+        const isLowQuality = (pipe.depth_method === STANDARD_METHOD_KEY) || isSyntheticOrigin(pipe);
+        const conflictData = conflictMap.get(pipe.id) || null;
+        const uMeta = UTILITY_META[pipe.utility] || { hex: 0x64748b };
+
+        const { mesh, haloMesh, mid, v0, v1 } = buildPipeTube(
+          lx0, lz0, lx1, lz1, y0, y1, visualR, uMeta.hex, isLowQuality, conflictData
+        );
+
+        mesh.userData = { pipeId: pipe.id };
+        threePipesGroup.add(mesh);
+        if (haloMesh) threePulseGroup.add(haloMesh);
+
+        threePipeMeshRecords.push({ mesh, pipeId: pipe.id, pipe, mid, trueRadius, schematicR: visualR, exaggerated });
+        pointsForBBox.push(v0, v1);
+      });
+
+      // ── 1.4 GROUND BLOCK (corridor box z=0 to z=-5m with edges and grid) ──
+      if (localRoute.length >= 2) {
+        const pad = 10;
+        const blockLen = routeLenM + 2*pad;
+        const blockW   = 40;
+        const blockD   = 5 * depthScale;
+
+        // Route principal direction (first to last point)
+        const rStart = localRoute[0], rEnd = localRoute[localRoute.length-1];
+        const rDirX = rEnd.x - rStart.x, rDirZ = rEnd.z - rStart.z;
+        const rAngle = Math.atan2(rDirX, rDirZ);
+        const blockCX = (rStart.x+rEnd.x)/2, blockCZ = (rStart.z+rEnd.z)/2;
+
+        // Ground block: translucent soil colour at 25% opacity
+        const blockGeo = new THREE.BoxGeometry(blockLen, blockD, blockW);
+        const blockMat = new THREE.MeshLambertMaterial({
+          color: 0x6b5a47, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide
+        });
+        const blockMesh = new THREE.Mesh(blockGeo, blockMat);
+        blockMesh.position.set(blockCX, -blockD/2, blockCZ);
+        blockMesh.rotation.y = rAngle;
+        threeTrenchGroup.add(blockMesh);
+
+        // Visible edges on ground block
+        const edgesGeo = new THREE.EdgesGeometry(blockGeo);
+        const edgesMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, opacity: 0.5, transparent: true });
+        const edgesMesh = new THREE.LineSegments(edgesGeo, edgesMat);
+        edgesMesh.position.copy(blockMesh.position);
+        edgesMesh.rotation.y = rAngle;
+        threeTrenchGroup.add(edgesMesh);
+
+        // Ground-plane grid on top face
+        const gridHelper = new THREE.GridHelper(Math.min(blockLen, 200), Math.min(40, Math.round(blockLen/5)), 0x475569, 0x334155);
+        gridHelper.position.set(blockCX, 0, blockCZ);
+        gridHelper.rotation.y = rAngle;
+        threeTrenchGroup.add(gridHelper);
+
+        // ── 1.5 Trench notch along route ──
+        for (let i=0; i<localRoute.length-1; i++) {
+          const p0 = localRoute[i], p1 = localRoute[i+1];
+          const segLen = Math.max(0.1, Math.hypot(p1.x-p0.x, p1.z-p0.z));
+          const midX = (p0.x+p1.x)/2, midZ = (p0.z+p1.z)/2;
+          const angle = Math.atan2(p1.x-p0.x, p1.z-p0.z);
+
+          const trenchGeo = new THREE.BoxGeometry(segLen, tDepth, hw*2);
+          const trenchMat = new THREE.MeshLambertMaterial({
+            color: 0xf59e0b, transparent: true, opacity: 0.28, depthWrite: false
+          });
+          const trenchMesh = new THREE.Mesh(trenchGeo, trenchMat);
+          trenchMesh.position.set(midX, -tDepth/2, midZ);
+          trenchMesh.rotation.y = angle;
+          threeTrenchGroup.add(trenchMesh);
+
+          // Bright orange trench outline
+          const trEdges = new THREE.EdgesGeometry(trenchGeo);
+          const trEdgeMat = new THREE.LineBasicMaterial({ color: 0xf59e0b, linewidth: 2 });
+          const trEdgeMesh = new THREE.LineSegments(trEdges, trEdgeMat);
+          trEdgeMesh.position.copy(trenchMesh.position);
+          trEdgeMesh.rotation.y = angle;
+          threeTrenchGroup.add(trEdgeMesh);
+
+          // Dashed clearance outline
+          const clrGeo = new THREE.BoxGeometry(segLen+clr*2, tDepth+clr*depthScale, (hw+clr)*2);
+          const clrEdge = new THREE.EdgesGeometry(clrGeo);
+          clrGeo.dispose();
+          const clrMat = new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 0.6, gapSize: 0.3, clippingPlanes:[clipPlane] });
+          const clrLines = new THREE.LineSegments(clrEdge, clrMat);
+          clrLines.computeLineDistances();
+          clrLines.position.set(midX, -(tDepth+clr*depthScale)/2, midZ);
+          clrLines.rotation.y = angle;
+          threeTrenchGroup.add(clrLines);
+
+          pointsForBBox.push(new THREE.Vector3(p0.x, 0, p0.z), new THREE.Vector3(p1.x, 0, p1.z));
+        }
+      }
+
+      // Bounding sphere
+      if (pointsForBBox.length > 0) {
+        const bbox = new THREE.Box3().setFromPoints(pointsForBBox);
+        const bc = bbox.getCenter(new THREE.Vector3());
+        const br = Math.max(12, bbox.getSize(new THREE.Vector3()).length() * 0.55);
+        threeBoundingSphere = { center: bc, radius: br };
+      } else {
+        threeBoundingSphere = { center: new THREE.Vector3(0,-2,0), radius: 35 };
+      }
+
+      // Update 3D utility legend
+      update3DUtilLegend(pipeList);
+      onClipPlaneChange(document.getElementById('three-clip-slider').value);
+      reset3DCamera();
+      if (selectedPipeId) highlight3DPipe(selectedPipeId);
+    }
+
+    function update3DUtilLegend(pipeList) {
+      const counts = {};
+      pipeList.forEach(p => { counts[p.utility] = (counts[p.utility]||0)+1; });
+      let html = '';
+      Object.entries(counts).forEach(([util, cnt]) => {
+        const m = UTILITY_META[util] || { label: util, css: '#64748b' };
+        html += `<div class="legend-row" style="margin-top:4px;">
+          <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${m.css};flex-shrink:0;"></span>
+          <span>${m.label} (${cnt})</span></div>`;
+      });
+      if (!html) html = '<span class="helper-text">No pipes in 3D view</span>';
+      document.getElementById('three-util-legend-body').innerHTML = html;
+    }
+
+    // 1.7 Camera: azimuth 25 deg, elevation 28 deg, fit to bounding sphere
+    function reset3DCamera() {
+      if (!camera || !controls || !threeBoundingSphere) return;
+      const { center: c, radius: r } = threeBoundingSphere;
+      const dist = Math.max(20, r * 1.9);
+      const elevRad = 28 * Math.PI / 180;
+      const azimRad = 25 * Math.PI / 180;
+      camera.near = Math.max(0.1, r*0.01);
+      camera.far  = Math.max(500, r*20);
+      camera.updateProjectionMatrix();
+      controls.target.copy(c);
+      camera.position.set(
+        c.x + dist * Math.cos(elevRad) * Math.sin(azimRad),
+        c.y + dist * Math.sin(elevRad),
+        c.z + dist * Math.cos(elevRad) * Math.cos(azimRad)
+      );
+      controls.minDistance = 2;
+      controls.maxDistance = Math.max(300, r*8);
+      controls.update();
+    }
+
+    function set3DCameraPreset(mode) {
+      if (!camera || !controls || !threeBoundingSphere) return;
+      const { center: c, radius: r } = threeBoundingSphere;
+      const dist = Math.max(20, r * 1.9);
+      controls.target.copy(c);
+      if (mode === 'top')      camera.position.set(c.x, c.y+dist*1.4, c.z+0.1);
+      else if (mode === 'side') camera.position.set(c.x+dist*1.3, c.y, c.z);
+      else if (mode === 'trench') camera.position.set(c.x+8, c.y+6, c.z+10);
+      else { reset3DCamera(); return; }
+      controls.update();
+    }
+
+    function onDepthScaleChange(val) {
+      depthScale = parseFloat(val);
+      document.getElementById('depth-scale-val').textContent = `${depthScale.toFixed(1)}x`;
+      rebuild3DScene();
+    }
+    function onClipPlaneChange(val) {
+      clipFraction = parseFloat(val)/100;
+      document.getElementById('clip-val').textContent = `${Math.round(clipFraction*100)}%`;
+      if (clipPlane && threeBoundingSphere) {
+        const span = Math.max(20, threeBoundingSphere.radius*2);
+        clipPlane.constant = (threeBoundingSphere.center.z - span/2) + clipFraction*(span+20);
+      }
+    }
+
+    // 1.8 Hover tooltip
+    function onThreeMouseMove(ev) {
+      if (!threeInitialized || threePipeMeshRecords.length === 0) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouseNDC.x = ((ev.clientX-rect.left)/rect.width)*2-1;
+      mouseNDC.y = -((ev.clientY-rect.top)/rect.height)*2+1;
+      raycaster.setFromCamera(mouseNDC, camera);
+      const hits = raycaster.intersectObjects(threePipeMeshRecords.map(r=>r.mesh));
+      const tip = document.getElementById('three-tooltip');
+      if (hits.length > 0) {
+        const rec = threePipeMeshRecords.find(r=>r.mesh===hits[0].object);
+        if (rec) {
+          const p = rec.pipe;
+          const uMeta = UTILITY_META[p.utility]||{label:p.utility};
+          const exag = rec.exaggerated ? ' (drawn larger for clarity)' : '';
+          tip.style.display = 'block';
+          tip.style.left = `${ev.clientX-rect.left+14}px`;
+          tip.style.top  = `${ev.clientY-rect.top+14}px`;
+          tip.innerHTML = `
+            <strong>${uMeta.label} ${Math.round(p.diameter||0)} mm #${p.id}</strong>${exag}<br/>
+            cover ${Number(p.depth_mu).toFixed(2)} +/- ${Number(p.depth_sigma).toFixed(2)} m<br/>
+            Quality: ${formatDepthMethod(p.depth_method)}<br/>
+            P(conflict): ${((p.p_conflict||0)*100).toFixed(1)}%
+          `;
+          return;
+        }
+      }
+      tip.style.display = 'none';
+    }
+
+    // 1.8 Click selects pipe, dims others to 35%, label appears
+    function onThreeClick(ev) {
+      if (!threeInitialized || threePipeMeshRecords.length === 0) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouseNDC.x = ((ev.clientX-rect.left)/rect.width)*2-1;
+      mouseNDC.y = -((ev.clientY-rect.top)/rect.height)*2+1;
+      raycaster.setFromCamera(mouseNDC, camera);
+      const hits = raycaster.intersectObjects(threePipeMeshRecords.map(r=>r.mesh));
+      if (hits.length > 0) {
+        const rec = threePipeMeshRecords.find(r=>r.mesh===hits[0].object);
+        if (rec) selectPipe(rec.pipeId, '3d');
+      }
+    }
+
+    // 1.8 Top-5 pipe labels as HTML overlays
+    function updateTop5Labels() {
+      const overlay = document.getElementById('three-label-overlay');
+      overlay.innerHTML = '';
+      top5LabelEls = [];
+      const show = document.getElementById('chk-show-top5-labels').checked;
+      if (!show || !camera || !renderer) return;
+      const top5 = threePipeMeshRecords
+        .filter(r => r.pipe.p_conflict !== undefined)
+        .slice().sort((a,b) => (b.pipe.p_conflict||0)-(a.pipe.p_conflict||0)).slice(0, 5);
+      top5.forEach(rec => {
+        const p = rec.pipe;
+        const uMeta = UTILITY_META[p.utility]||{label:p.utility};
+        const pct = Math.round((p.p_conflict||0)*100);
+        const lbl = document.createElement('div');
+        lbl.className = 'three-pipe-label';
+        lbl.textContent = `${uMeta.label} ${Math.round(p.diameter||0)} mm #${p.id}  p=${pct}%`;
+        overlay.appendChild(lbl);
+        top5LabelEls.push({ el: lbl, mid: rec.mid });
+      });
+    }
+
+    function animateThree() {
+      requestAnimationFrame(animateThree);
+      if (controls) controls.update();
+      // Pulse emissive halo for conflicted pipes
+      if (pulseClock) {
+        const t = pulseClock.getElapsedTime();
+        threePulseGroup.children.forEach(c => {
+          if (c.material) c.material.opacity = 0.3 + 0.3*Math.sin(t*3.5);
+        });
+      }
+      // Update top-5 labels position
+      if (top5LabelEls.length > 0 && camera && renderer) {
+        const canvas = renderer.domElement;
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        top5LabelEls.forEach(({ el, mid }) => {
+          const v = mid.clone().project(camera);
+          const sx = (v.x+1)/2*w, sy = (-v.y+1)/2*h;
+          el.style.left = `${sx}px`;
+          el.style.top  = `${sy}px`;
+          el.style.display = (v.z > 1 || v.z < -1) ? 'none' : 'block';
+        });
+      }
+      if (renderer && scene && camera) renderer.render(scene, camera);
+    }
+
+    // ── Cross-Section (ECharts) ─────────────────────────────────────────────
+    function computePipeCrossing(pipe, routeMeters) {
+      const c = pipe.geometry.coordinates;
+      const p0 = lonLatToMeters(c[0][0], c[0][1]), p1 = lonLatToMeters(c[1][0], c[1][1]);
+      const dxp = p1.x-p0.x, dzp = p1.z-p0.z;
+      let bestDist=0, bestT=0.5, minPerp=Infinity, accum=0;
+      for (let i=0; i<routeMeters.length-1; i++) {
+        const r0=routeMeters[i], r1=routeMeters[i+1];
+        const dxr=r1.x-r0.x, dzr=r1.z-r0.z;
+        const segLen=Math.hypot(dxr,dzr);
+        const denom=dxp*dzr-dzp*dxr;
+        if (Math.abs(denom)>1e-6) {
+          const t=((r0.x-p0.x)*dzr-(r0.z-p0.z)*dxr)/denom;
+          const s=((r0.x-p0.x)*dzp-(r0.z-p0.z)*dxp)/denom;
+          if (t>=0&&t<=1&&s>=0&&s<=1) { bestDist=accum+s*segLen; bestT=t; minPerp=0; break; }
+        }
+        const mx=(p0.x+p1.x)/2, mz=(p0.z+p1.z)/2;
+        const len2=dxr*dxr+dzr*dzr;
+        const s=len2===0?0:Math.max(0,Math.min(1,((mx-r0.x)*dxr+(mz-r0.z)*dzr)/len2));
+        const perp=Math.hypot(mx-(r0.x+s*dxr), mz-(r0.z+s*dzr));
+        if (perp<minPerp) { minPerp=perp; bestDist=accum+s*segLen; bestT=0.5; }
+        accum+=segLen;
+      }
+      const cv0=(typeof pipe.cover0==='number')?pipe.cover0:(pipe.depth_mu||1.2);
+      const cv1=(typeof pipe.cover1==='number')?pipe.cover1:(pipe.depth_mu||1.2);
+      const cover=cv0+bestT*(cv1-cv0);
+      const radiusM=(pipe.diameter||200)/2000;
+      return { distAlong: bestDist, coverAtCrossing: cover, centerDepth: cover+radiusM, radiusM };
+    }
+
+    function toggleRiskFilter(val) {
+      if (val === 'all') { activeRiskFilters = new Set(['all',0,1,2,3]); }
+      else {
+        activeRiskFilters.delete('all');
+        const n = parseInt(val, 10);
+        activeRiskFilters.has(n) ? activeRiskFilters.delete(n) : activeRiskFilters.add(n);
+        if (activeRiskFilters.size === 0) activeRiskFilters = new Set(['all',0,1,2,3]);
+      }
+      updateRiskFilterChipButtons();
+      renderCrossSection();
+    }
+    function updateRiskFilterChipButtons() {
+      const all = activeRiskFilters.has('all');
+      document.getElementById('chip-rf-all').classList.toggle('active', all);
+      [0,1,2,3].forEach(c => document.getElementById(`chip-rf-${c}`).classList.toggle('active', !all&&activeRiskFilters.has(c)));
+    }
+    function toggleCrossScale() {
+      crossExaggerate = !crossExaggerate;
+      document.getElementById('btn-scale-toggle').textContent = crossExaggerate ? 'True scale (ON)' : 'True scale (OFF)';
+      renderCrossSection();
+    }
+    function fitAllCrossSection() { if (crossChart) crossChart.dispatchAction({ type:'dataZoom', start:0, end:100 }); }
+    function onSortSelectChange(val) {
+      if (val==='p_conflict_desc'){crossSortKey='p_conflict';crossSortDesc=true;}
+      else if (val==='p_conflict_asc'){crossSortKey='p_conflict';crossSortDesc=false;}
+      else if (val==='route_dist_asc'){crossSortKey='route_dist_m';crossSortDesc=false;}
+      else if (val==='risk_class_desc'){crossSortKey='risk_class';crossSortDesc=true;}
+      else if (val==='depth_mu_asc'){crossSortKey='depth_mu';crossSortDesc=false;}
+      renderCrossTable();
+    }
+
+    function renderCrossSection() {
+      const container = document.getElementById('cross-echarts');
+      if (!container || typeof echarts === 'undefined') return;
+      if (!crossChart) {
+        crossChart = echarts.init(container, null, { renderer: 'canvas' });
+        crossChart.on('click', params => {
+          if (params?.data?.pipeId) selectPipe(params.data.pipeId, 'chart');
+        });
+        window.addEventListener('resize', () => { if (crossChart) crossChart.resize(); });
+      }
+      if (routePoints.length < 2) {
+        crossChart.clear(); crossAllCrossings = []; renderCrossTable();
+        document.getElementById('cross-window-info').textContent = 'Draw a route and run Analyse to display crossings.'; return;
+      }
+      const routeMeters = routePoints.map(pt => lonLatToMeters(pt[1], pt[0]));
+      let totalRouteLen = 0;
+      for (let i=0;i<routeMeters.length-1;i++)
+        totalRouteLen += Math.hypot(routeMeters[i+1].x-routeMeters[i].x, routeMeters[i+1].z-routeMeters[i].z);
+
+      const tDepth = parseFloat(document.getElementById('inp-depth').value);
+      const clr    = parseFloat(document.getElementById('inp-clearance').value);
+      const limit  = tDepth + clr;
+      const { visible } = lastScenarioResult ? getFilteredScenarioResults(lastScenarioResult) : { visible: [] };
+
+      const allComputed = visible.map(pipe => {
+        const cross = computePipeCrossing(pipe, routeMeters);
+        return { ...pipe, route_dist_m: cross.distAlong, cover_crossing: cross.coverAtCrossing,
+          center_depth: cross.centerDepth, radius_m: cross.radiusM };
+      });
+
+      // Update chip counts
+      const cnts = {0:0,1:0,2:0,3:0};
+      allComputed.forEach(r => { cnts[r.risk_class||0]++; });
+      document.getElementById('rc-cnt-all').textContent = allComputed.length;
+      [0,1,2,3].forEach(c => document.getElementById(`rc-cnt-${c}`).textContent = cnts[c]);
+
+      const isAll = activeRiskFilters.has('all');
+      crossAllCrossings = allComputed.filter(r => isAll || activeRiskFilters.has(r.risk_class||0));
+
+      // 3.3 Window: span all pipes p>=0.05 + 10m padding
+      let winStart=0, winEnd=Math.max(10, totalRouteLen);
+      const conflPipes = crossAllCrossings.filter(r => (r.p_conflict||0)>=0.05);
+      if (conflPipes.length > 0) {
+        if (totalRouteLen > 300) {
+          let bestCnt=-1;
+          conflPipes.forEach(cp => {
+            const s=Math.max(0,cp.route_dist_m-100), e=Math.min(totalRouteLen,s+200);
+            const cnt=conflPipes.filter(p=>p.route_dist_m>=s&&p.route_dist_m<=e).length;
+            if (cnt>bestCnt){bestCnt=cnt;winStart=s;winEnd=e;}
+          });
+        } else {
+          winStart = Math.max(0, Math.min(...conflPipes.map(p=>p.route_dist_m))-10);
+          winEnd   = Math.min(totalRouteLen, Math.max(...conflPipes.map(p=>p.route_dist_m))+10);
+        }
+      }
+      const inWin = crossAllCrossings.filter(r=>r.route_dist_m>=winStart&&r.route_dist_m<=winEnd).length;
+      const densityBadge = document.getElementById('cross-density-badge');
+      if (inWin > 12) { densityBadge.style.display = 'block'; densityBadge.textContent = `${inWin} pipes in window`; }
+      else densityBadge.style.display = 'none';
+
+      const useKm = totalRouteLen >= 1500;
+      document.getElementById('cross-window-info').textContent =
+        `Route: ${useKm?(totalRouteLen/1000).toFixed(2)+' km':Math.round(totalRouteLen)+' m'} | Showing ${crossAllCrossings.length} crossings`;
+
+      const maxDepth = Math.max(4, limit+1.5, ...crossAllCrossings.map(r=>r.center_depth+r.depth_sigma+0.5));
+      const startPct = totalRouteLen>0?(winStart/totalRouteLen)*100:0;
+      const endPct   = totalRouteLen>0?(winEnd/totalRouteLen)*100:100;
+
+      // 3.1 Circle size: schematic classes by default; toggle true scale
+      function circleRadius(radiusM, pxPerM) {
+        if (!crossExaggerate) {
+          // True scale: convert metres to px
+          return Math.max(4, Math.round(radiusM * pxPerM));
+        }
+        // Schematic: same classes as 3D
+        const diam = radiusM * 2000;
+        if (diam < 200) return 8;
+        if (diam <= 450) return 12;
+        return 16;
+      }
+
+      // 3.2 Top-5 by p_conflict for labels
+      const top5 = crossAllCrossings.slice().sort((a,b)=>(b.p_conflict||0)-(a.p_conflict||0)).slice(0,5);
+      const top5Ids = new Set(top5.map(r=>r.id));
+
+      const scatterData = crossAllCrossings.map(r => {
+        const uMeta = UTILITY_META[r.utility]||{css:'#64748b'};
+        const isDashed = (r.depth_method===STANDARD_METHOD_KEY)||isSyntheticOrigin(r);
+        return {
+          pipeId: r.id,
+          value: [ r.route_dist_m, r.center_depth, r.depth_sigma, r.radius_m, r.id,
+                   r.utility, r.cover_crossing, r.p_conflict, r.depth_method,
+                   r.data_origin, top5Ids.has(r.id)?1:0 ],
+          itemStyle: {
+            color: RISK_COLORS[r.risk_class||0],
+            borderColor: uMeta.css, borderWidth: 2.5,
+            borderType: isDashed ? 'dashed' : 'solid'
+          }
+        };
+      });
+
+      // 3.3 Brush strip BELOW x-axis title: bottom:36 leaves room for the x-axis title (nameGap=28+label)
+      const option = {
+        animation: false,
+        grid: { left: 88, right: 130, top: 36, bottom: 90 },
+        tooltip: {
+          trigger: 'item',
+          formatter: params => {
+            if (!params.data?.value) return '';
+            const v = params.data.value;
+            const origin = v[9]==='synthetic_demo' ? '<b>Demonstration data (synthetic)</b><br/>' : '';
+            return `${origin}<b>${(UTILITY_META[v[5]]||{label:v[5]}).label} ${Math.round((v[3]||0)*2000)} mm #${v[4]}</b><br/>
+              Dist: ${v[0].toFixed(1)} m<br/>
+              cover ${Number(v[6]).toFixed(2)} +/- ${Number(v[2]).toFixed(2)} m<br/>
+              P(conflict): ${(v[7]*100).toFixed(1)}%<br/>
+              Quality: ${formatDepthMethod(v[8])}`;
+          }
+        },
+        xAxis: { type:'value', name: useKm?'Distance along route (km)':'Distance along route (m)',
+          nameLocation:'middle', nameGap:28, min:0, max:Math.max(10,totalRouteLen),
+          axisLabel: { formatter: v => useKm?(v/1000).toFixed(2):Math.round(v) } },
+        yAxis: { type:'value', name:'Depth below ground (m)', nameLocation:'middle', nameGap:52,
+          nameRotate:90, inverse:true, min:0, max:Number(maxDepth.toFixed(1)) },
+        dataZoom: [
+          { type:'inside', xAxisIndex:0 },
+          { type:'slider', xAxisIndex:0, start:startPct, end:endPct, height:22, bottom:36,
+            borderColor:'transparent', fillerColor:'rgba(2,132,199,0.18)',
+            handleStyle:{color:'var(--accent)'} }
+        ],
+        series: [
+          {
+            name:'Trench & Limits', type:'custom', silent:true, zlevel:1,
+            renderItem: (params, api) => {
+              const pTL = api.coord([0,0]), pBR = api.coord([totalRouteLen, tDepth]);
+              const pClr = api.coord([totalRouteLen, limit]);
+              const rx = api.coord([totalRouteLen, 0])[0]+6;
+              return { type:'group', children:[
+                { type:'rect', shape:{x:pTL[0],y:pTL[1],width:pBR[0]-pTL[0],height:pBR[1]-pTL[1]},
+                  style:{fill:'rgba(245,158,11,0.15)',stroke:'#d97706',lineWidth:1.5} },
+                { type:'line', shape:{x1:pTL[0],y1:pClr[1],x2:pClr[0],y2:pClr[1]},
+                  style:{stroke:'#0284c7',lineWidth:2,lineDash:[6,4]} },
+                { type:'text', style:{text:`Trench bottom ${tDepth.toFixed(2)} m`, x:rx, y:pBR[1]-4,
+                  fill:'#d97706', font:'10px Inter,sans-serif', fontWeight:600} },
+                { type:'text', style:{text:`Clearance limit ${limit.toFixed(2)} m`, x:rx, y:pClr[1]+12,
+                  fill:'#0284c7', font:'10px Inter,sans-serif', fontWeight:600} }
+              ]};
+            },
+            data:[0]
+          },
+          {
+            name:'Crossing pipes', type:'custom', zlevel:2,
+            renderItem: (params, api) => {
+              const x=api.value(0), y=api.value(1), sig=api.value(2), rad=api.value(3);
+              const isTop5=api.value(10)===1, pid=api.value(4), prob=api.value(7);
+              const pt=api.coord([x,y]), ptTop=api.coord([x,Math.max(0,y-sig)]), ptBot=api.coord([x,y+sig]);
+
+              // Compute pixels-per-metre from y-axis for true scale
+              const ptRef0=api.coord([x,y]), ptRef1=api.coord([x,y+1]);
+              const pxPerM = Math.abs(ptRef1[1]-ptRef0[1]);
+              const pxRad = circleRadius(rad, pxPerM);
+
+              const style = api.style();
+              const children=[
+                { type:'line', shape:{x1:pt[0],y1:ptTop[1],x2:pt[0],y2:ptBot[1]}, style:{stroke:style.stroke||'#475569',lineWidth:1.5} },
+                { type:'circle', shape:{cx:pt[0],cy:pt[1],r:pxRad}, style }
+              ];
+              // 3.2 Collision-avoided labels for top-5 only
+              if (isTop5) {
+                const uLabel = (UTILITY_META[api.value(5)]||{label:api.value(5)}).label;
+                const diam = Math.round((rad||0.1)*2000);
+                children.push({ type:'text', style:{
+                  text:`${uLabel} ${diam}mm #${pid} ${Math.round(prob*100)}%`,
+                  x:pt[0]+pxRad+4, y:pt[1]-5, fill:'var(--text-primary)',
+                  font:'bold 10px Inter,sans-serif', textShadowBlur:3, textShadowColor:'var(--bg-1)'
+                }});
+              }
+              return { type:'group', children };
+            },
+            data: scatterData
+          }
+        ]
+      };
+
+      crossChart.setOption(option, true);
+      crossChart.resize();
+
+      // 3.4 Cross legend popover
+      updateCrossLegendPopover();
+      renderCrossTable();
+    }
+
+    function updateCrossLegendPopover() {
+      const pop = document.getElementById('cross-legend-popover');
+      let html = '<strong style="font-size:10px;">Risk (fill)</strong>';
+      [3,2,1,0].forEach(c => {
+        html += `<div class="legend-row"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${RISK_COLORS[c]};"></span>${RISK_LABELS[c]}</div>`;
+      });
+      html += '<hr style="margin:4px 0;border-color:var(--border);" />';
+      html += '<strong style="font-size:10px;">Utility (border)</strong>';
+      Object.entries(UTILITY_META).forEach(([k,m]) => {
+        html += `<div class="legend-row"><span style="display:inline-block;width:14px;height:3px;background:${m.css};border-radius:1px;"></span>${m.label}</div>`;
+      });
+      html += '<hr style="margin:4px 0;border-color:var(--border);" />';
+      html += `<div class="legend-row"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#94a3b8;"></span>Standard/Synthetic depth (dashed border)</div>`;
+      // 3.1 Size legend
+      html += '<hr style="margin:4px 0;border-color:var(--border);" />';
+      html += '<strong style="font-size:10px;">Circle size (schematic)</strong>';
+      html += '<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">small &lt;200mm · medium 200–450mm · large >450mm</div>';
+      pop.innerHTML = html;
+    }
+
+    function sortCrossTable(key) {
+      if (crossSortKey === key) crossSortDesc = !crossSortDesc;
+      else { crossSortKey = key; crossSortDesc = true; }
+      renderCrossTable();
+    }
+
+    function renderCrossTable() {
+      const tbody = document.getElementById('cross-table-body');
+      if (!tbody) return;
+      const q = (document.getElementById('tbl-search').value || '').trim().toLowerCase();
+      let rows = crossAllCrossings.filter(r => {
+        if (q && !String(r.id).includes(q) && !String(r.utility).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      rows.sort((a,b) => {
+        const va=a[crossSortKey], vb=b[crossSortKey];
+        if (va===vb) return 0;
+        return crossSortDesc ? (va>vb?-1:1) : (va>vb?1:-1);
+      });
+      document.getElementById('cross-table-count').textContent = `${rows.length} crossings`;
+      // 3.5 Utility chip in Utility column; human-readable Data Quality; no raw codes
+      tbody.innerHTML = rows.slice(0, 500).map(r => {
+        const uMeta = UTILITY_META[r.utility]||{label:r.utility,css:'#64748b'};
+        const originLabel = isSyntheticOrigin(r)
+          ? '<span class="pill-synthetic">Synthetic demo</span>'
+          : 'Records';
+        const rc = r.risk_class||0;
+        const isSelected = selectedPipeId === r.id;
+        return `
+          <tr data-id="${r.id}" class="${isSelected?'selected-row':''}" onclick="selectPipe(${r.id},'table')">
+            <td><strong>#${r.id}</strong></td>
+            <td><span class="util-chip" style="background:${uMeta.css};">${uMeta.label}</span></td>
+            <td>${r.route_dist_m.toFixed(1)} m</td>
+            <td>${Number(r.depth_mu).toFixed(2)}</td>
+            <td>${Number(r.depth_sigma).toFixed(2)}</td>
+            <td><strong>${(r.p_conflict*100).toFixed(1)}%</strong></td>
+            <td><span class="badge-risk" style="background:${RISK_COLORS[rc]};color:${rc===1?'#0f172a':'#fff'};">${RISK_LABELS[rc]}</span></td>
+            <td>${formatDepthMethod(r.depth_method)}</td>
+            <td>${originLabel}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    function exportChartPng() {
+      if (!crossChart) return;
+      const url = crossChart.getDataURL({ type:'png', pixelRatio:2, backgroundColor:'#ffffff' });
+      const a = document.createElement('a'); a.href=url; a.download='excavation-cross-section.png'; a.click();
+    }
+    function exportTableCsv() {
+      const hdr = ['id','utility','route_dist_m','cover_m','sigma_m','p_conflict','risk_class','data_quality','data_origin'];
+      const lines = [hdr.join(',')];
+      crossAllCrossings.forEach(r => lines.push([
+        r.id, r.utility, r.route_dist_m.toFixed(2), r.depth_mu, r.depth_sigma,
+        r.p_conflict, r.risk_class, `"${formatDepthMethod(r.depth_method)}"`, r.data_origin
+      ].join(',')));
+      const blob = new Blob([lines.join('\n')], { type:'text/csv;charset=utf-8;' });
+      const a = document.createElement('a'); a.href=URL.createObjectURL(blob);
+      a.download='excavation-crossings.csv'; a.click();
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>

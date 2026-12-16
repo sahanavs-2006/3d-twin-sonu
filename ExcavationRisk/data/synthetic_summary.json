@@ -1,0 +1,52 @@
+{
+  "total_rows": 251932,
+  "by_utility": {
+    "sewer": 107914,
+    "water": 100692,
+    "electric": 19458,
+    "sewer_trunk": 14503,
+    "gas": 9365
+  },
+  "by_origin": {
+    "derived_from_BWSSB_records": 223109,
+    "synthetic_demo": 28823
+  },
+  "synthetic_class_share_pct": {
+    "0": 0.0,
+    "1": 0.8,
+    "2": 11.2,
+    "3": 88.0
+  },
+  "placeholders": {
+    "electric": {
+      "share": 0.25,
+      "offset_m": 2.0,
+      "cover_mu": 0.9,
+      "cover_gen_sd": 0.15,
+      "cover_sigma": 0.25,
+      "diameters": [
+        100,
+        150
+      ],
+      "consequence": 4,
+      "h_sigma": 1.0
+    },
+    "gas": {
+      "share": 0.12,
+      "offset_m": -2.5,
+      "cover_mu": 0.8,
+      "cover_gen_sd": 0.12,
+      "cover_sigma": 0.25,
+      "diameters": [
+        63,
+        90,
+        110,
+        160
+      ],
+      "consequence": 5,
+      "h_sigma": 1.0
+    }
+  },
+  "seed": 7,
+  "warning": "gas and electric rows are SYNTHETIC demonstration data, not real network records"
+}
