@@ -1,6 +1,8 @@
 # Node dependencies
 node_modules/
 frontend/node_modules/
+dist/
+frontend/dist/
 .pnp
 .pnp.js
 
@@ -48,5 +50,6 @@ datasets 5th sem el/*.kml
 datasets 5th sem el/*.pdf
 datasets/*.zip
 ExcavationRisk/data/*.csv
+datasets/raw_uploads/
 
 
